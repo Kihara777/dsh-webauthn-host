@@ -58,12 +58,13 @@ export class BindApi {
    * @param {string[]} [options.returnUrlAllowlist]  额外的允许回调主机名
    * @param {() => Date} [options.now]
    */
-  constructor({ sessions, passkey, credentials, hostId, bindBaseUrl, returnUrlAllowlist = [], now }) {
+  constructor({ sessions, passkey, credentials, hostId, bindBaseUrl, allowedServers = [], returnUrlAllowlist = [], now }) {
     this.sessions = sessions
     this.passkey = passkey
     this.credentials = credentials
     this.hostId = hostId
     this.bindBaseUrl = bindBaseUrl
+    this.allowedServers = allowedServers
     this.returnUrlAllowlist = returnUrlAllowlist
     this.now = now ?? (() => Date.now())
     /** 已完成的结果，等页面来取。**取走即删**。 */
@@ -77,7 +78,7 @@ export class BindApi {
    * 首次绑定（`credentials.size === 0`）没有旧凭据可授权，
    * 那时只能靠物理在场：能点这个按钮的人就是能碰这台机器的人。
    */
-  async begin({ returnUrl, label }) {
+  async begin({ returnUrl, label, serverUrl }) {
     if (!isAllowedReturnUrl(returnUrl, this.returnUrlAllowlist)) {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
     }
@@ -109,7 +110,20 @@ export class BindApi {
     //   p  pendingId        host 用来找回自己那次登记
     //   c  challenge        host 生成、存本地；中继从没碰过
     //   r  returnUrl        绑完之后浏览器直接跳回这里
-    const redirectUrl = new URL(this.bindBaseUrl)
+    // ## 服务器地址由**发起绑定的人**指定（2026-11-28 她定的）
+    //
+    // 插件不该默认假定一台服务器。理由有两个：
+    //
+    //   · 别人的部署不该被我们的默认值牵着走
+    //   · **同一把钥匙可以绑多台服务器** —— 每台是不同的 rpID，
+    //     resident key 里各占一条，互不干扰
+    //
+    // 校验在这里做，而不是交给浏览器：
+    //   · 必须是 https（WebAuthn 要安全上下文）
+    //   · 必须落在 `allowedServers` 里（默认空 = 只接受配置里那台）
+    const base = this.#resolveServer(serverUrl)
+    if (base === undefined) return { ok: false, code: 'SERVER_NOT_ALLOWED' }
+    const redirectUrl = new URL(base)
     const hash = new URLSearchParams({ p: session.id, c: session.challenge, r: returnUrl })
     redirectUrl.hash = hash.toString()
     return {
@@ -143,6 +157,36 @@ export class BindApi {
     const authorized = this.sessions.authorize(pendingId)
     if (!authorized.ok) return { ok: false, code: authorized.reason }
     return { ok: true, state: authorized.session.state, account: verified.account }
+  }
+
+  /**
+   * 把用户给的服务器地址解析成绑定的跳转地址。
+   *
+   * `null` 表示拒绝 —— **调用方必须检查**，不检查就会拿 undefined 去 new URL。
+   */
+  #resolveServer(serverUrl) {
+    // 没指定就用配置里那台（单服务器部署的常见情形）。
+    const raw = serverUrl ?? this.bindBaseUrl
+    let url
+    try {
+      url = new URL(raw)
+    } catch {
+      return undefined
+    }
+    // **必须 https**：绑定页要在安全上下文里跑 WebAuthn，http 下
+    // navigator.credentials 直接不存在，而那个报错完全看不出是这个原因。
+    if (url.protocol !== 'https:') return undefined
+    if (url.username !== '' || url.password !== '') return undefined
+    // 白名单：空列表表示「只认配置里那台」。
+    if (this.allowedServers.length > 0 && !this.allowedServers.includes(url.origin)) {
+      return undefined
+    }
+    if (this.allowedServers.length === 0 && serverUrl !== undefined) {
+      // 显式指定了却不是白名单里的 —— 宁可拒，也不静默用别的。
+      return undefined
+    }
+    url.pathname = '/passkey/bind'
+    return url.href
   }
 
   /** ③ 状态查询 —— 页面轮询与调试用。**不返回任何密钥材料**。 */

@@ -9,17 +9,34 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AdminApi } from '.././src/admin-api.js'
+import { AdminApi } from '../src/admin-api.js'
+import { BindApi } from '../src/bind-api.js'
+import { BindingSessions } from '../src/binding-sessions.js'
 import { HostCredentialStore } from '.././src/host-credentials.js'
 import { ActiveCredentials } from '.././src/account-tokens.js'
 
 const HOST_ID = '01JGXQ000000000000000000AA'
 
-function make() {
+function make(overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'admin-'))
   const credentials = new HostCredentialStore(join(dir, 'creds.json'))
   const activeCredentials = new ActiveCredentials()
-  const api = new AdminApi({ credentials, activeCredentials, hostId: HOST_ID })
+  // 真的 BindApi —— 服务器地址校验住在它里面，传 undefined 测到的只是「没启用」。
+  const bindApi = new BindApi({
+    sessions: new BindingSessions(),
+    credentials,
+    hostId: HOST_ID,
+    bindBaseUrl: 'https://relay.test/passkey/bind',
+    allowedServers: overrides.allowedServers ?? [],
+    passkey: {
+      async beginRegistration() {
+        return { options: { challenge: 'CHAL', rp: { id: 'r' } }, userHandle: 'UH' }
+      },
+      async finishRegistration() { return { ok: true, credentialId: 'n', publicKey: 'p' } },
+      async finishLogin() { return { ok: true, credentialId: 'x' } },
+    },
+  })
+  const api = new AdminApi({ credentials, activeCredentials, hostId: HOST_ID, bindApi })
   return { api, credentials, activeCredentials }
 }
 
@@ -143,7 +160,13 @@ test('改名：空名字拒绝', () => {
 })
 
 test('没有 bindApi 时，发起绑定被拒而不是崩', async () => {
-  const { api } = make()
+  // **这条要一个没有 bindApi 的实例** —— make() 现在带了一个。
+  const dir = mkdtempSync(join(tmpdir(), 'admin-'))
+  const api = new AdminApi({
+    credentials: new HostCredentialStore(join(dir, 'creds.json')),
+    activeCredentials: new ActiveCredentials(),
+    hostId: HOST_ID,
+  })
   const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
   assert.equal(result.ok, false)
   assert.equal(result.code, 'BINDING_DISABLED')
@@ -152,4 +175,56 @@ test('没有 bindApi 时，发起绑定被拒而不是崩', async () => {
 test('空库的列表是空数组，不是 undefined', () => {
   const { api } = make()
   assert.deepEqual(api.list(), [])
+})
+
+// ── 服务器地址由发起者指定（2026-11-28 她定的）───────────────────
+
+test('不指定服务器时用配置里那台', async () => {
+  const { api } = make()
+  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
+  assert.equal(result.ok, true)
+  assert.match(result.redirectUrl, /^https:\/\/relay\.test\/passkey\/bind/)
+})
+
+test('拒绝 http 的服务器 —— 那里 WebAuthn 根本不可用', async () => {
+  const { api } = make({ allowedServers: ['http://insecure.test'] })
+  const result = await api.startBinding({
+    returnUrl: 'http://localhost:8625/admin',
+    serverUrl: 'http://insecure.test',
+  })
+  // **安全上下文是硬要求**：http 下 navigator.credentials 直接不存在，
+  // 而那个报错完全看不出原因。宁可在这一步就拒。
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'SERVER_NOT_ALLOWED')
+})
+
+test('白名单里的服务器可以用 —— 同一把钥匙能绑多台', async () => {
+  const { api } = make({ allowedServers: ['https://other.test', 'https://third.test'] })
+  for (const serverUrl of ['https://other.test', 'https://third.test']) {
+    const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin', serverUrl })
+    assert.equal(result.ok, true, serverUrl)
+    assert.match(result.redirectUrl, new RegExp('^' + serverUrl.replace('.', '\\.')))
+  }
+  // **每台是不同的 rpID** —— resident key 里各占一条，互不干扰。
+})
+
+test('不在白名单里的服务器被拒，且不静默改用配置那台', async () => {
+  const { api } = make({ allowedServers: ['https://other.test'] })
+  const result = await api.startBinding({
+    returnUrl: 'http://localhost:8625/admin',
+    serverUrl: 'https://evil.test',
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'SERVER_NOT_ALLOWED')
+  // **静默改用默认那台会很糟**：用户以为绑到了 A，实际绑到了 B。
+  assert.equal(result.redirectUrl, undefined)
+})
+
+test('带凭据的服务器 URL 被拒', async () => {
+  const { api } = make({ allowedServers: ['https://user:pass@evil.test'] })
+  const result = await api.startBinding({
+    returnUrl: 'http://localhost:8625/admin',
+    serverUrl: 'https://user:pass@evil.test',
+  })
+  assert.equal(result.code, 'SERVER_NOT_ALLOWED')
 })

@@ -94,7 +94,9 @@ export async function handle(req, res, deps, options = {}) {
       if (method === 'POST' && path === '/bind/begin') {
         const body = await readBody(req)
         if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
-        const result = await deps.bindApi.begin({ returnUrl: body.returnUrl, label: body.label })
+        const result = await deps.bindApi.begin({
+          returnUrl: body.returnUrl, label: body.label, serverUrl: body.serverUrl,
+        })
         return json(res, result.ok ? 200 : 400, result)
       }
       if (method === 'POST' && path === '/bind/complete') {
@@ -120,7 +122,9 @@ export async function handle(req, res, deps, options = {}) {
       const body = await readBody(req)
       if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
       if (path === '/bind') {
-        const result = await deps.admin.startBinding({ returnUrl: body.returnUrl, label: body.label })
+        const result = await deps.admin.startBinding({
+          returnUrl: body.returnUrl, label: body.label, serverUrl: body.serverUrl,
+        })
         return json(res, result.ok ? 200 : 400, result)
       }
       const credentialId = body.credentialId
@@ -180,6 +184,7 @@ export function renderPanel({ hostId }) {
     + '<h1>设备与凭据</h1>\n'
     + '<p class="sub"><code>' + esc(hostId) + '</code></p>\n'
     + '<p><button id="bind">绑定一把新的安全密钥</button></p>\n'
+    + '<p><input id="server" placeholder="中继地址（留空用默认）" style="width:22rem;padding:.4rem;border-radius:.4rem;border:1px solid #444;background:#1a1a1a;color:#eee"></p>\n'
     + '<ul id="list"></ul>\n'
     + '<pre id="out">就绪。</pre>\n'
     + '<script>\n'
@@ -270,11 +275,16 @@ async function refresh() {
 
 document.getElementById('bind').onclick = async () => {
   try {
+    // **服务器地址由用户填**（2026-11-28）：插件不该默认假定一台中继。
+    // 留空就用配置里那台；填了必须是 https 且在允许名单里。
+    var serverUrl = (document.getElementById('server').value || '').trim()
+    var body = { returnUrl: location.href.split('?')[0], label: '新设备' }
+    if (serverUrl) body.serverUrl = serverUrl
     // **首次绑定走匿名入口**（那时还没有设备，不可能已登录）。
-    const res = await fetch('/api/passkey-bind/bind/begin', {
+    var res = await fetch('/api/passkey-bind/bind/begin', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ returnUrl: location.href.split('?')[0], label: '新设备' }),
+      body: JSON.stringify(body),
     })
     const result = await res.json()
     if (!res.ok || result.ok === false) throw new Error(result.code || ('HTTP ' + res.status))
