@@ -1,0 +1,184 @@
+/**
+ * 绑定 API —— host 端发起一次绑定，并把结果交回。
+ *
+ * ## 它为什么在 host 端而不是 server 端
+ *
+ * 中继是公网入口，**它上面任何管理界面都是扩大了的攻击面**。
+ * 而 host 在本地、只有主人能碰 —— 管理动作放那里，权限天然收敛。
+ *
+ * ## 四个端点
+ *
+ *     POST /admin/bind/begin       发起（生成 pendingId）
+ *     POST /admin/bind/authorize   用**已绑定的旧凭据**授权这次绑定
+ *     GET  /admin/bind/state       页面上看看当前状态（轮询与调试用）
+ *     POST /admin/bind/complete    从 server 页回调过来，完成绑定
+ *
+ * ## 两种模式，一个模块
+ *
+ *     「就地」   host 自己有 WebAuthn 能力（比如本机浏览器直接开 admin 页）
+ *     「跳转」   302 到 server 页，用户在那里碰钥匙，再 302 回来
+ *
+ * **本模块只负责状态机**，跳转与渲染是 HTTP 层的事 —— 这样它能脱离网络被测。
+ */
+import { BINDING_TTL_MS } from './binding-sessions.js'
+
+/**
+ * returnUrl 白名单。
+ *
+ * **这一条不做的话就是开放重定向**，而参数里带着一次性的 pendingId ——
+ * 攻击者能把一次绑定引到自己那边完成。
+ *
+ * 白名单的判据**不是「看起来像本地地址」**，而是「与本次 host 的身份一致」：
+ *   · localhost / 127.0.0.1 的任意端口（本机管理页）
+ *   · 显式配置的 host 地址（她可能通过局域网域名访问 admin）
+ */
+export function isAllowedReturnUrl(value, allowlist = []) {
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  // **不允许带凭据**：`http://user:pass@host/` 这种形态能把跳转变成钓鱼。
+  if (url.username !== '' || url.password !== '') return false
+  const host = url.hostname
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') return true
+  return allowlist.includes(host)
+}
+
+export class BindApi {
+  /**
+   * @param {object} options
+   * @param {import('./binding-sessions.js').BindingSessions} options.sessions
+   * @param {import('./passkey.js').PasskeyService} options.passkey
+   * @param {import('./host-credentials.js').HostCredentialStore} options.credentials
+   * @param {string} options.hostId    本机的 deviceId
+   * @param {string} options.bindBaseUrl  server 上的绑定页地址（如 https://dsh.g41.moe/passkey/bind）
+   * @param {string[]} [options.returnUrlAllowlist]  额外的允许回调主机名
+   * @param {() => Date} [options.now]
+   */
+  constructor({ sessions, passkey, credentials, hostId, bindBaseUrl, returnUrlAllowlist = [], now }) {
+    this.sessions = sessions
+    this.passkey = passkey
+    this.credentials = credentials
+    this.hostId = hostId
+    this.bindBaseUrl = bindBaseUrl
+    this.returnUrlAllowlist = returnUrlAllowlist
+    this.now = now ?? (() => Date.now())
+    /** 已完成的结果，等页面来取。**取走即删**。 */
+    this.results = new Map()
+  }
+
+  /**
+   * ① 发起一次绑定。
+   *
+   * **已经有旧凭据时，这次会话是 frozen 的** —— 必须先 authorize。
+   * 首次绑定（`credentials.size === 0`）没有旧凭据可授权，
+   * 那时只能靠物理在场：能点这个按钮的人就是能碰这台机器的人。
+   */
+  begin({ returnUrl, label }) {
+    if (!isAllowedReturnUrl(returnUrl, this.returnUrlAllowlist)) {
+      return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
+    }
+    const isFirstBind = this.credentials.size === 0
+    const session = this.sessions.create({
+      hostId: this.hostId,
+      returnUrl,
+      label,
+      requiresAuthorization: !isFirstBind,
+    })
+    // 拼给浏览器的那条地址 —— pendingId 与 returnUrl 都在查询串里。
+    const redirectUrl = new URL(this.bindBaseUrl)
+    redirectUrl.searchParams.set('p', session.id)
+    redirectUrl.searchParams.set('r', returnUrl)
+    return {
+      ok: true,
+      pendingId: session.id,
+      state: session.state,
+      expiresAt: session.expiresAt,
+      redirectUrl: redirectUrl.href,
+      // **首次绑定要告诉用户「为什么不用授权」** —— 否则界面上少一步会显得像漏了。
+      authorizationRequired: !isFirstBind,
+    }
+  }
+
+  /**
+   * ② 用旧凭据授权这次绑定。
+   *
+   * 调用方先做一次 `navigator.credentials.get()`，把 assertion 交给这里验证；
+   * 验证通过才把会话从 frozen 推到 ready。**这是「发起者 = 执行者」的落点。**
+   */
+  async authorize({ pendingId, assertion }) {
+    const session = this.sessions.get(pendingId)
+    if (session === undefined) return { ok: false, code: 'UNKNOWN_OR_EXPIRED' }
+    const verified = await this.passkey.finishLogin({ response: assertion })
+    if (!verified.ok) return { ok: false, code: verified.code ?? 'VERIFICATION_FAILED' }
+    // **必须验证过的那把凭据确实属于本 host** —— 否则拿别处的钥匙也能授权。
+    const entry = this.credentials.get(verified.credentialId)
+    if (entry === undefined) return { ok: false, code: 'UNKNOWN_CREDENTIAL' }
+    const authorized = this.sessions.authorize(pendingId)
+    if (!authorized.ok) return { ok: false, code: authorized.reason }
+    return { ok: true, state: authorized.session.state, account: verified.account }
+  }
+
+  /** ③ 状态查询 —— 页面轮询与调试用。**不返回任何密钥材料**。 */
+  state(pendingId) {
+    const session = this.sessions.get(pendingId)
+    if (session === undefined) return { ok: false, code: 'UNKNOWN_OR_EXPIRED' }
+    return {
+      ok: true,
+      state: session.state,
+      hostId: session.hostId,
+      label: session.label,
+      expiresAt: session.expiresAt,
+    }
+  }
+
+  /**
+   * ④ 完成绑定（从 server 页回调过来）。
+   *
+   * **顺序很重要**：先校验会话、再验 attestation、最后才消费。
+   * 反过来写的话，一次失败的 attestation 会把 pendingId 吃掉，
+   * 用户只能重来一遍 —— 而失败往往只是他碰错了钥匙。
+   */
+  async complete({ pendingId, credential }) {
+    const session = this.sessions.get(pendingId)
+    if (session === undefined) return { ok: false, code: 'UNKNOWN_OR_EXPIRED' }
+    if (session.state !== 'ready') return { ok: false, code: 'NOT_AUTHORIZED' }
+
+    const verified = await this.passkey.finishRegistration({
+      response: credential,
+      userHandle: session.userHandle,
+    })
+    if (!verified.ok) return { ok: false, code: verified.code ?? 'VERIFICATION_FAILED' }
+
+    this.credentials.put({
+      credentialId: verified.credentialId,
+      publicKey: verified.publicKey,
+      counter: verified.counter ?? 0,
+      name: session.label,
+      hostId: this.hostId,
+      userName: verified.userName,
+      displayName: verified.displayName,
+    })
+    // **验完才消费**：失败的那次不会浪费掉一次绑定机会。
+    const consumed = this.sessions.consume(pendingId)
+    if (!consumed.ok) return { ok: false, code: consumed.reason }
+
+    const result = { ok: true, credentialId: verified.credentialId, label: session.label }
+    // 结果留给页面来取（回调页可能已经关了），**取走即删**。
+    this.results.set(pendingId, result)
+    return result
+  }
+
+  /** ⑤ 页面来取结果。**取走即删**。 */
+  takeResult(pendingId) {
+    const result = this.results.get(pendingId)
+    if (result === undefined) return { ok: false, code: 'NO_RESULT' }
+    this.results.delete(pendingId)
+    return result
+  }
+}
+
+export { BINDING_TTL_MS }

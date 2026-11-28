@@ -1,0 +1,152 @@
+/**
+ * host 端的凭据存储 —— **这套设计里唯一持久化的东西**。
+ *
+ * ## 存什么
+ *
+ *     每台已绑定的 client：
+ *       credentialId   （base64url）
+ *       publicKey      （base64url，COSE 公钥）
+ *       counter        签名计数器（防克隆）
+ *       name           用户给这台设备起的名字
+ *       boundAt        绑定时间
+ *       ticketVersion  该设备的票据版本号
+ *
+ * ## 为什么公钥必须在 host 本地
+ *
+ * 中继零存储是本设计的前提。而**验证 assertion 需要公钥** ——
+ * 它只能来自 host 自己。没有别的来源：
+ *
+ *     中继存 → 违背零存储
+ *     client 传 → 那任何人都能传一份假公钥
+ *
+ * 所以「绑定」这个动作**只能由 host 发起**：host 生成 challenge，
+ * 浏览器在它面前完成注册，公钥直接落进这个文件。
+ *
+ * ## 票据版本号的用途
+ *
+ * 作废一台设备时**递增它的版本号**，而不是只删公钥。
+ * 这样即使某个长期票据还活着，版本号对不上也会被拒 ——
+ * 「删公钥」只能挡住新签名，挡不住已经发出去的票据。
+ */
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+
+const EMPTY = { version: 1, credentials: {} }
+
+export class HostCredentialStore {
+  /**
+   * @param {string} path 本地文件路径（JSON）
+   */
+  constructor(path) {
+    this.path = path
+    this.data = this.#load()
+  }
+
+  #load() {
+    try {
+      const parsed = JSON.parse(readFileSync(this.path, 'utf8'))
+      // **格式版本要检查**：以后改结构时，旧文件不能静默被当成新格式读。
+      if (parsed?.version !== EMPTY.version) return structuredClone(EMPTY)
+      return parsed
+    } catch {
+      // 文件不存在或损坏 —— 从空开始，**不抛**：
+      // 第一次运行时文件本来就不存在，那不是错误。
+      return structuredClone(EMPTY)
+    }
+  }
+
+  /**
+   * 原子写。**先写临时文件再 rename** —— 直接覆盖时若进程被杀，
+   * 留下的半截 JSON 会让下次启动丢掉所有绑定。
+   */
+  #save() {
+    mkdirSync(dirname(this.path), { recursive: true })
+    const tmp = `${this.path}.tmp`
+    writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 })
+    renameSync(tmp, this.path)
+  }
+
+  /** 绑定时调用。**同一 credentialId 重复绑定不报错，而是覆盖** —— 那是「更新凭据」。 */
+  put({ credentialId, publicKey, counter = 0, name, hostId, userName }) {
+    const existing = this.data.credentials[credentialId]
+    this.data.credentials[credentialId] = {
+      credentialId,
+      publicKey,
+      counter,
+      name: name ?? existing?.name ?? '未命名设备',
+      hostId,
+      boundAt: existing?.boundAt ?? Date.now(),
+      // **更新凭据时保留原版本号**：那台设备的旧票据该继续有效。
+      ticketVersion: existing?.ticketVersion ?? 1,
+      // **userName 要存**：作废时用它告诉用户去钥匙里删哪一条。
+      userName: userName ?? existing?.userName,
+    }
+    this.#save()
+    return this.data.credentials[credentialId]
+  }
+
+  get(credentialId) {
+    return this.data.credentials[credentialId]
+  }
+
+  list() {
+    return Object.values(this.data.credentials)
+  }
+
+  get size() {
+    return Object.keys(this.data.credentials).length
+  }
+
+  /** 验证成功后更新计数器（防重放）。 */
+  updateCounter(credentialId, counter) {
+    const entry = this.data.credentials[credentialId]
+    if (entry === undefined) return
+    entry.counter = counter
+    this.#save()
+  }
+
+  /**
+   * 作废一台设备。
+   *
+   * **删公钥 + 递增版本号**，两件一起做：
+   *   · 删公钥挡住之后的新签名
+   *   · 递增版本号让**已经发出去的票据**失效
+   *
+   * ## 关于「钥匙里那条还在」
+   *
+   * WebAuthn 没有删除 resident key 的 API。**但这不意味着我们只能干看着** ——
+   * 我们可以**告诉用户该去删哪一条**：
+   *
+   *     绑定时把 userName 写成 `dsh:<hostId 短码>`（见 `passkey.js`）
+   *     作废时返回这个值，让 UI 显示「请到安全密钥里删掉 dsh:ab12cd 这一条」
+   *
+   * 而「删干净了没有」是可验证的：**host 对同一把钥匙只应有一条记录**。
+   * 用户删完之后再走一次注册 —— 若钥匙里还留着旧的，
+   * `excludeCredentials` 会把它挡下来（浏览器报「已注册过」），
+   * 那就说明没删掉。**这是自证的判据，不需要我们额外存什么。**
+   */
+  revoke(credentialId) {
+    const entry = this.data.credentials[credentialId]
+    if (entry === undefined) return false
+    entry.ticketVersion += 1
+    delete this.data.credentials[credentialId]
+    this.#save()
+    // **把 userName 一起返回**：UI 要用它告诉用户「去钥匙里删哪一条」。
+    // 它同时也是「删干净了没有」的自证材料 —— 见上面那段注释。
+    return {
+      credentialId,
+      revocation: {
+        userName: entry.userName,
+        // 同一把钥匙只应有一条记录，所以这条就是唯一的。
+        hint: entry.userName === undefined
+          ? '这把钥匙上可能还有一条旧记录，请在安全密钥管理器里按宿主名删除。'
+          : `请到安全密钥管理器里删掉名为 ${entry.userName} 的条目。`,
+      },
+    }
+  }
+
+  /** 票据校验用：挡住「凭证已删但票据还在」的情形。 */
+  ticketVersionFor(credentialId) {
+    return this.data.credentials[credentialId]?.ticketVersion
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "meta": {
+    "title": "Passkey devices",
+    "description": "Bind security keys to this machine with WebAuthn, and manage the bound devices."
+  },
+  "panel": {
+    "open": "Passkey devices",
+    "title": "Devices and credentials",
+    "bind": "Bind a new security key",
+    "noDevices": "No devices bound yet.",
+    "disconnect": "Disconnect",
+    "revoke": "Revoke",
+    "inUse": "Connected"
+  }
+}

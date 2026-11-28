@@ -1,0 +1,15 @@
+{
+  "meta": {
+    "title": "安全密钥设备",
+    "description": "用 WebAuthn 把安全密钥绑定到这台机器，并管理已绑定的设备。"
+  },
+  "panel": {
+    "open": "安全密钥",
+    "title": "设备与凭据",
+    "bind": "绑定一把新的安全密钥",
+    "noDevices": "还没有绑定任何设备。",
+    "disconnect": "断开",
+    "revoke": "作废",
+    "inUse": "正在连接"
+  }
+}

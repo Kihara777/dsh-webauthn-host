@@ -1,0 +1,41 @@
+{
+  "name": "@kihara777/dsh-passkey",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Passkey (WebAuthn) device binding for DSH Remote.",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale"
+      ],
+      "platform": "web"
+    }
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^14.1.0"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=30000 \"test/**/*.test.js\""
+  }
+}

@@ -1,0 +1,207 @@
+/**
+ * 单元测试：HTTP 分派层。
+ *
+ * `index.js` 只负责挂载，真正决定「谁能调什么」的是这里。
+ * **它错了的方向只有一个：放行了不该放行的入口。** 所以每条拒绝都单独测。
+ *
+ * 用伪造的 req/res —— 这一层不依赖 dsh，也不依赖真网络。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { handle, isLoopback, whenFinished } from '../src/handler.js'
+import { BindApi } from '../src/bind-api.js'
+import { BindingSessions } from '../src/binding-sessions.js'
+import { AdminApi } from '../src/admin-api.js'
+import { HostCredentialStore } from '../src/host-credentials.js'
+import { ActiveCredentials } from '../src/account-tokens.js'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const HOST_ID = '01JGXQ000000000000000000AA'
+
+/** 伪造一次请求 + 捕获响应。 */
+function fakeReq({ method = 'GET', url = '/', body, remoteAddress = '127.0.0.1', headers = {} } = {}) {
+  const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
+  return {
+    method,
+    url,
+    headers,
+    socket: { remoteAddress },
+    async *[Symbol.asyncIterator]() { for (const c of chunks) yield c },
+    on() {},
+  }
+}
+
+function fakeRes() {
+  const captured = { status: undefined, body: undefined, ended: false }
+  return {
+    captured,
+    writableEnded: false,
+    writeHead(status) { captured.status = status; this.writableEnded = true },
+    end(text) { captured.body = text; this.writableEnded = true },
+    on() {},
+    destroy() {},
+  }
+}
+
+function makeDeps({ passkeyService } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'pk-'))
+  const credentials = new HostCredentialStore(join(dir, 'c.json'))
+  const activeCredentials = new ActiveCredentials()
+  const sessions = new BindingSessions()
+  const passkey = passkeyService ?? {
+    async finishLogin() { return { ok: true, credentialId: 'x', account: 'passkey:u' } },
+    async finishRegistration() { return { ok: true, credentialId: 'new', publicKey: 'pk', counter: 0, userName: HOST_ID } },
+  }
+  const bindApi = new BindApi({
+    sessions, passkey, credentials, hostId: HOST_ID,
+    bindBaseUrl: 'https://relay.test/passkey/bind',
+  })
+  const admin = new AdminApi({ credentials, activeCredentials, bindApi, hostId: HOST_ID })
+  return { passkey, credentials, activeCredentials, sessions, bindApi, admin, hostId: HOST_ID }
+}
+
+const run = async (deps, reqOpts, options) => {
+  const req = fakeReq(reqOpts)
+  const res = fakeRes()
+  await handle(req, res, deps, options)
+  return { status: res.captured.status, body: res.captured.body ? JSON.parse(res.captured.body) : undefined }
+}
+
+// ── 回环判断 ───────────────────────────────────────────────────
+
+test('回环：127.0.0.1 / ::1 / IPv4 映射形态都算', () => {
+  for (const addr of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+    assert.equal(isLoopback({ socket: { remoteAddress: addr }, headers: {} }), true, addr)
+  }
+})
+
+test('回环：有 X-Forwarded-For 时不认 —— 那说明不是直接打过来的', () => {
+  // 反代后的请求 remoteAddress 也是回环，但它可能是从任何地方转来的。
+  assert.equal(isLoopback({
+    socket: { remoteAddress: '127.0.0.1' },
+    headers: { 'x-forwarded-for': '203.0.113.9' },
+  }), false)
+})
+
+test('回环：外部地址不算', () => {
+  assert.equal(isLoopback({ socket: { remoteAddress: '192.168.1.5' }, headers: {} }), false)
+})
+
+// ── 匿名入口 ───────────────────────────────────────────────────
+
+test('匿名入口：非回环一律 403，且不说差在哪', async () => {
+  const deps = makeDeps()
+  const result = await run(deps, {
+    method: 'POST', url: '/api/passkey-bind/bind/begin', body: { returnUrl: 'http://localhost/x' },
+    remoteAddress: '203.0.113.9',
+  }, { allowAnonymous: true })
+  assert.equal(result.status, 403)
+  assert.equal(result.body.code, 'FORBIDDEN')
+  // **不该出现「差在哪」的字段** —— 那等于确认这个入口存在。
+  assert.equal(result.body.hint, undefined)
+})
+
+test('匿名入口：回环可以发起绑定', async () => {
+  const deps = makeDeps()
+  const result = await run(deps, {
+    method: 'POST', url: '/api/passkey-bind/bind/begin',
+    body: { returnUrl: 'http://localhost:8625/admin', label: '手机' },
+  }, { allowAnonymous: true })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.ok, true)
+  assert.ok(result.body.redirectUrl)
+})
+
+test('匿名入口：**不放管理动作** —— 这是这条路由最要紧的一条', async () => {
+  const deps = makeDeps()
+  const result = await run(deps, {
+    method: 'GET', url: '/api/passkey-bind/devices',
+  }, { allowAnonymous: true })
+  // 即便来自回环，匿名路由也只做绑定。
+  assert.equal(result.status, 404)
+  assert.equal(result.body.code, 'NOT_IMPLEMENTED')
+})
+
+// ── 管理入口 ───────────────────────────────────────────────────
+
+test('管理入口：列设备', async () => {
+  const deps = makeDeps()
+  const result = await run(deps, { method: 'GET', url: '/api/passkey/devices' })
+  assert.equal(result.status, 200)
+  assert.deepEqual(result.body.devices, [])
+})
+
+test('管理入口：作废不存在的凭据 → 409', async () => {
+  const deps = makeDeps()
+  const result = await run(deps, {
+    method: 'POST', url: '/api/passkey/revoke', body: { credentialId: 'nope' },
+  })
+  // **409 而不是 500**：状态不允许不是服务器出错。
+  assert.equal(result.status, 409)
+  assert.equal(result.body.code, 'UNKNOWN_CREDENTIAL')
+})
+
+test('管理入口：缺 credentialId → 400', async () => {
+  const deps = makeDeps()
+  const result = await run(deps, { method: 'POST', url: '/api/passkey/revoke', body: {} })
+  assert.equal(result.status, 400)
+  assert.equal(result.body.code, 'INVALID_MESSAGE')
+})
+
+test('管理入口：坏 JSON → 400，不是崩掉', async () => {
+  const deps = makeDeps()
+  const req = fakeReq({ method: 'POST', url: '/api/passkey/revoke' })
+  // 手工塞一段坏 JSON
+  req[Symbol.asyncIterator] = async function* () { yield Buffer.from('{oops') }
+  const res = fakeRes()
+  await handle(req, res, deps)
+  assert.equal(res.captured.status, 400)
+})
+
+test('未知路径 → 404，不是静默成功', async () => {
+  const deps = makeDeps()
+  const result = await run(deps, { method: 'GET', url: '/api/passkey/nope' })
+  assert.equal(result.status, 404)
+  assert.equal(result.body.code, 'NOT_IMPLEMENTED')
+})
+
+test('规则：正在使用的凭据不能作废，理由是「先断开」', async () => {
+  const deps = makeDeps()
+  deps.credentials.put({ credentialId: 'a', publicKey: 'pk', name: '手机', hostId: HOST_ID })
+  deps.activeCredentials.attach('a', 'dev', { close() {} })
+  const result = await run(deps, { method: 'POST', url: '/api/passkey/revoke', body: { credentialId: 'a' } })
+  assert.equal(result.status, 409)
+  assert.equal(result.body.code, 'IN_USE')
+  assert.match(result.body.hint, /先断开/)
+})
+
+test('卸载时把挂着的响应收掉 —— 否则 dsh 关不掉', async () => {
+  const deps = makeDeps()
+  // 造一个「请求进来了但一直不 end」的响应
+  const res = fakeRes()
+  res.writeHead = function () { /* 故意不结束 */ }
+  res.end = function () { /* 同上 */ }
+  res.destroy = function () { this.destroyed = true }
+
+  const pending = handle(fakeReq({ method: 'GET', url: '/api/passkey/devices' }), res, deps)
+  await pending
+  // 这一条请求其实已经走完了，但 res 没 end —— 它仍然登记着。
+  const closed = whenFinished()
+  assert.equal(closed, 1)
+  assert.equal(res.destroyed, true)
+})
+
+test('GET /panel 返回整页，且脚本能解析 —— 2026-11-27 那三个 bug 的回旋镖', async () => {
+  const deps = makeDeps()
+  // **不能走 run()**：它把响应体当 JSON 解析，而这一条返回的是 HTML。
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/passkey/panel' }), res, deps)
+  const html = res.captured.body
+  assert.match(html, /设备与凭据/)
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)
+  assert.ok(script, '面板页里没有脚本块')
+  // **这一条必须过**：整个脚本解析失败 = 按钮点了没反应，而服务端一切正常。
+  assert.doesNotThrow(() => new Function(script[1]), '面板脚本有语法错误')
+})
