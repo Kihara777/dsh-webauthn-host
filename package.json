@@ -25,7 +25,8 @@
     "src/passkey.js",
     "locale/*.json",
     "docs",
-    "icon.svg"
+    "icon.svg",
+    "package-lock.json"
   ],
   "dsh": {
     "bundle": {
