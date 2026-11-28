@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AdminApi } from '../src/admin-api.js'
@@ -390,4 +390,23 @@ test('excludeCredentials 来自 host 凭据库，不是 PasskeyService 的内存
     requestOrigin: 'http://localhost:8625',
   })
   assert.deepEqual(seen, [{ id: 'already-bound', transports: ['usb'] }])
+})
+
+test('finishRegistration 的输出不引用 begin 作用域的变量', () => {
+  // 2026-11-28 实机：`ReferenceError: accountName is not defined`
+  // —— 我改 beginRegistration 时把那个变量留在了它的作用域里，
+  // 而 finishRegistration 还在引用它。
+  //
+  // **这个错误一路走到 INTERNAL 才暴露**，前面几次失败都卡在更早的地方，
+  // 所以它藏了整整一个晚上。
+  const src = readFileSync(new URL('../src/passkey.js', import.meta.url), 'utf8')
+  const finishStart = src.indexOf('async finishRegistration')
+  const finishBody = src.slice(finishStart, src.indexOf('async beginLogin'))
+  // **跳过注释**：那段注释里正写着「不再用 accountName」这句话本身。
+  // 判据要盯代码，不盯解释代码的文字。
+  const code = finishBody
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('//') && !line.trim().startsWith('*'))
+    .join('\n')
+  assert.ok(!code.includes('accountName'), 'finishRegistration 里还在用 accountName')
 })

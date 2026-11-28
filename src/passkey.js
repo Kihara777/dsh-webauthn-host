@@ -83,7 +83,9 @@ export class PasskeyService {
     this.challenges.delete(challenge)
     if (record.expiresAt <= Date.now()) return { ok: false, reason: 'expired' }
     if (record.kind !== kind) return { ok: false, reason: 'wrong_kind' }
-    return { ok: true }
+    // **把记录交出去**（2026-11-28）：验证时的 rpID / origin / userName
+    // 都在里面 —— 那是「这次绑定的真实参数」的唯一留存处。
+    return { ok: true, record }
   }
 
   /** ① 注册开始：给浏览器生成 PublicKeyCredentialCreationOptions。 */
@@ -160,14 +162,15 @@ export class PasskeyService {
     const clientData = JSON.parse(Buffer.from(response.response.clientDataJSON, 'base64url').toString('utf8'))
     const consumed = this.#consumeChallenge(clientData.challenge, 'registration')
     if (!consumed.ok) return { ok: false, code: 'INVALID_CHALLENGE', detail: consumed.reason }
+    const record = consumed.record
 
     let verification
     try {
       verification = await verifyRegistrationResponse({
         response,
         expectedChallenge: clientData.challenge,
-        expectedOrigin: expectedOrigin ?? this.origin,
-        expectedRPID: expectedRPID ?? this.rpID,
+        expectedOrigin: expectedOrigin ?? record.origin ?? this.origin,
+        expectedRPID: expectedRPID ?? record.rpID ?? this.rpID,
         requireUserVerification: false,
       })
     } catch (error) {
@@ -194,9 +197,14 @@ export class PasskeyService {
       ok: true,
       account: `passkey:${userHandle}`,
       credentialId: id,
-      userName: accountName,
-      displayName: displayName ?? accountName,
-      hostId,
+      // **从挑战记录里取，不用局部变量**（2026-11-28 修）。
+      //
+      // 那两个值在 beginRegistration 的作用域里，而这里是另一个函数 ——
+      // 引用它直接 `ReferenceError: accountName is not defined`。
+      // 而记录里的那份**正是注册时真正写进 options 的值**，是唯一正确来源。
+      userName: record.userName,
+      displayName: record.displayName,
+      hostId: record.hostId,
       // **公钥与计数器要交出去**：绑定流程里它们得写进 host 的凭据库，
       // 否则验证 assertion 时没东西可验。这里给的是 base64url 字符串。
       publicKey: Buffer.from(credential.publicKey).toString('base64url'),
