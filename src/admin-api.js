@@ -47,21 +47,29 @@ export class AdminApi {
   list() {
     const items = this.credentials.list()
     const byId = new Map(items.map((c) => [c.credentialId, c]))
-    // **正在用的排最前** —— 打开面板的人十次有九次想处理「我正在用的那台」。
+    // **待激活的排最前，其次正在用的** —— 前者等着人处理，后者是当前焦点。
+    // 打开面板的人十次有九次想处理这两类。
     const ordered = this.activeCredentials.order(items.map((c) => c.credentialId))
+    ordered.sort((a, b) => {
+      const aPending = byId.get(a)?.status !== 'active' ? 0 : 1
+      const bPending = byId.get(b)?.status !== 'active' ? 0 : 1
+      if (aPending !== bPending) return aPending - bPending
+      return 0
+    })
     return ordered.map((credentialId) => {
       const entry = byId.get(credentialId)
       const active = this.activeCredentials.isActive(credentialId)
+      // **待激活优先于「在用」** —— 它还不能连，所以谈不上断开。
+      const pending = entry.status !== 'active'
       return {
         credentialId,
         name: entry.name,
         userName: entry.userName,
         boundAt: entry.boundAt,
+        status: entry.status,
         active,
-        // **每行只有一个动作**：当前的是断开，其余是作废。
-        action: active ? 'disconnect' : 'revoke',
-        // 用不了的时候给一句能读懂的理由，而不是一个灰点。
-        reason: active ? undefined : undefined,
+        // **每行只有一个动作**：待激活 = 启用，正在用 = 断开，其余 = 作废。
+        action: pending ? 'activate' : (active ? 'disconnect' : 'revoke'),
       }
     })
   }
@@ -123,6 +131,21 @@ export class AdminApi {
     // 走 put 的「更新」语义：它保留 boundAt 与 ticketVersion。
     this.credentials.put({ ...entry, name: name.trim() })
     return { ok: true, name: name.trim() }
+  }
+
+  /**
+   * 启用一条待激活的凭据。
+   *
+   * **这是绑定的最后一道闸**（2026-11-28）。前两层防护挡住绝大多数冒名绑定，
+   * 但挡不住「有人在正确时间点抢先完成」—— 而这一步挡得住，
+   * 因为它要求有人在**这台机器上**点一下。
+   */
+  activate(credentialId) {
+    const entry = this.credentials.get(credentialId)
+    if (entry === undefined) return { ok: false, code: 'UNKNOWN_CREDENTIAL' }
+    const result = this.credentials.activate(credentialId)
+    if (!result.ok) return result
+    return { ok: true, credentialId, status: 'active' }
   }
 
   /** 绑定入口 —— 把 returnUrl 白名单校验交给 BindApi。 */

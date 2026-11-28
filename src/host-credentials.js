@@ -67,7 +67,7 @@ export class HostCredentialStore {
   }
 
   /** 绑定时调用。**同一 credentialId 重复绑定不报错，而是覆盖** —— 那是「更新凭据」。 */
-  put({ credentialId, publicKey, counter = 0, name, hostId, userName }) {
+  put({ credentialId, publicKey, counter = 0, name, hostId, userName, status }) {
     const existing = this.data.credentials[credentialId]
     this.data.credentials[credentialId] = {
       credentialId,
@@ -76,6 +76,14 @@ export class HostCredentialStore {
       name: name ?? existing?.name ?? '未命名设备',
       hostId,
       boundAt: existing?.boundAt ?? Date.now(),
+      // **新绑定一律是 pending**（2026-11-28 她定的第三层防护）。
+      //
+      // 它是恶意绑定的兜底：前两层（pendingId 藏在 fragment 里、challenge 对不上）
+      // 挡不住「有人在正确的时间点抢先完成」—— 而这一步挡得住，因为
+      // **启用是一个物理动作**，攻击者做不到。
+      //
+      // 更新已有凭据时保留原状态：重新注册一把已经在用的钥匙不该把它打回待激活。
+      status: existing?.status ?? status ?? 'pending',
       // **更新凭据时保留原版本号**：那台设备的旧票据该继续有效。
       ticketVersion: existing?.ticketVersion ?? 1,
       // **userName 要存**：作废时用它告诉用户去钥匙里删哪一条。
@@ -85,8 +93,50 @@ export class HostCredentialStore {
     return this.data.credentials[credentialId]
   }
 
+  /**
+   * 启用一条待激活的凭据。
+   *
+   * **只有 pending → active 这一条迁移。** 已经 active 的再启用一次返回 ok
+   * （幂等，界面重试不会报错）；不存在的返回 false。
+   */
+  activate(credentialId) {
+    const entry = this.data.credentials[credentialId]
+    if (entry === undefined) return { ok: false, code: 'UNKNOWN_CREDENTIAL' }
+    if (entry.status === 'active') return { ok: true, status: 'active' }
+    entry.status = 'active'
+    entry.activatedAt = Date.now()
+    this.#save()
+    return { ok: true, status: 'active' }
+  }
+
+  /** 这把钥匙现在能不能用来连接。**待激活的不能用。** */
+  isUsable(credentialId) {
+    return this.data.credentials[credentialId]?.status === 'active'
+  }
+
   get(credentialId) {
     return this.data.credentials[credentialId]
+  }
+
+  /**
+   * 启用一条待激活的凭据。
+   *
+   * **只有 pending → active 这一条迁移。** 已经 active 的再启用一次返回 ok
+   * （幂等，界面重试不会报错）；不存在的返回 false。
+   */
+  activate(credentialId) {
+    const entry = this.data.credentials[credentialId]
+    if (entry === undefined) return { ok: false, code: 'UNKNOWN_CREDENTIAL' }
+    if (entry.status === 'active') return { ok: true, status: 'active' }
+    entry.status = 'active'
+    entry.activatedAt = Date.now()
+    this.#save()
+    return { ok: true, status: 'active' }
+  }
+
+  /** 这把钥匙现在能不能用来连接。**待激活的不能用。** */
+  isUsable(credentialId) {
+    return this.data.credentials[credentialId]?.status === 'active'
   }
 
   list() {

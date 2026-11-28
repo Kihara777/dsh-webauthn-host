@@ -116,7 +116,7 @@ export async function handle(req, res, deps, options = {}) {
     if (method === 'GET' && path === '/devices') {
       return json(res, 200, { ok: true, devices: deps.admin.list() })
     }
-    if (method === 'POST' && (path === '/revoke' || path === '/disconnect' || path === '/rename' || path === '/bind')) {
+    if (method === 'POST' && (path === '/revoke' || path === '/disconnect' || path === '/rename' || path === '/bind' || path === '/activate')) {
       const body = await readBody(req)
       if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
       if (path === '/bind') {
@@ -127,7 +127,8 @@ export async function handle(req, res, deps, options = {}) {
       if (typeof credentialId !== 'string') return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
       const result = path === '/revoke' ? deps.admin.revoke(credentialId)
         : path === '/disconnect' ? deps.admin.disconnect(credentialId)
-          : deps.admin.rename(credentialId, body.name)
+          : path === '/activate' ? deps.admin.activate(credentialId)
+            : deps.admin.rename(credentialId, body.name)
       // **409 而不是 500**：状态不允许不是服务器出错。
       return json(res, result.ok ? 200 : 409, result)
     }
@@ -214,13 +215,18 @@ function row(item) {
   name.textContent = item.name || '未命名设备'
   const meta = document.createElement('div')
   meta.className = 'meta'
-  meta.textContent = (item.active ? '● 正在连接 · ' : '') + (item.userName || item.credentialId)
+  meta.textContent = (item.status !== 'active' ? '○ 待激活 · ' : (item.active ? '● 正在连接 · ' : ''))
+    + (item.userName || item.credentialId)
   grow.appendChild(name)
   grow.appendChild(meta)
   li.appendChild(grow)
 
   const btn = document.createElement('button')
-  if (item.action === 'disconnect') {
+  if (item.action === 'activate') {
+    // **待激活的排在前面、按钮是「启用」** —— 它是绑定的最后一道人工闸。
+    btn.textContent = '启用'
+    btn.onclick = () => act(btn, 'activate', item)
+  } else if (item.action === 'disconnect') {
     btn.textContent = '断开'
     btn.onclick = () => act(btn, 'disconnect', item)
   } else {
@@ -240,6 +246,7 @@ async function act(btn, action, item) {
     const result = await api('POST', action, { credentialId: item.credentialId })
     if (action === 'revoke' && result.revocation) log('✔ 已作废。' + result.revocation.hint, 'ok')
     else if (action === 'disconnect') log('✔ 已断开。', 'ok')
+    else if (action === 'activate') log('✔ 已启用，这台设备现在可以连接了。', 'ok')
     else log('✔ 完成。', 'ok')
     await refresh()
   } catch (e) {

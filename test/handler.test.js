@@ -205,3 +205,52 @@ test('GET /panel 返回整页，且脚本能解析 —— 2026-11-27 那三个 b
   // **这一条必须过**：整个脚本解析失败 = 按钮点了没反应，而服务端一切正常。
   assert.doesNotThrow(() => new Function(script[1]), '面板脚本有语法错误')
 })
+
+// ── 待激活（绑定的最后一道闸）────────────────────────────────────
+
+test('新绑定的凭据是待激活，不能直接用来连接', () => {
+  const deps = makeDeps()
+  deps.credentials.put({ credentialId: 'a', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
+  // **这是恶意绑定的兜底**：前两层挡不住「有人在正确时间点抢先完成」。
+  assert.equal(deps.credentials.isUsable('a'), false)
+  assert.equal(deps.credentials.get('a').status, 'pending')
+})
+
+test('待激活的排在列表最前，动作是「启用」', async () => {
+  const deps = makeDeps()
+  deps.credentials.put({ credentialId: 'old', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
+  deps.credentials.activate('old')
+  deps.credentials.put({ credentialId: 'new', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
+
+  const result = await run(deps, { method: 'GET', url: '/api/passkey/devices' })
+  // **待激活的更靠前** —— 它等着人处理，而人打开面板就是要处理它。
+  assert.equal(result.body.devices[0].credentialId, 'new')
+  assert.equal(result.body.devices[0].action, 'activate')
+  assert.equal(result.body.devices[1].action, 'revoke')
+})
+
+test('POST /activate 启用之后就能用了', async () => {
+  const deps = makeDeps()
+  deps.credentials.put({ credentialId: 'a', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
+  const result = await run(deps, { method: 'POST', url: '/api/passkey/activate', body: { credentialId: 'a' } })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.status, 'active')
+  assert.equal(deps.credentials.isUsable('a'), true)
+})
+
+test('启用一条不存在的凭据 → 409', async () => {
+  const deps = makeDeps()
+  const result = await run(deps, { method: 'POST', url: '/api/passkey/activate', body: { credentialId: 'nope' } })
+  assert.equal(result.status, 409)
+  assert.equal(result.body.code, 'UNKNOWN_CREDENTIAL')
+})
+
+test('重新注册一把已在用的钥匙，不打回待激活', () => {
+  const deps = makeDeps()
+  deps.credentials.put({ credentialId: 'a', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
+  deps.credentials.activate('a')
+  // 更新（pubkey 变了，比如换了同类设备）
+  deps.credentials.put({ credentialId: 'a', publicKey: 'pk2', hostId: HOST_ID, userName: HOST_ID })
+  // **已有的授权不该因为一次更新被撤销** —— 那会让用户莫名断线。
+  assert.equal(deps.credentials.get('a').status, 'active')
+})
