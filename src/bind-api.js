@@ -137,6 +137,13 @@ export class BindApi {
       displayName: label,
       rpID,
       origin: expectedOrigin,
+      // **排除列表来自 host 的凭据库** —— 那是唯一知道「哪些钥匙已经绑过」的地方。
+      // PasskeyService 自己的内存表重启就空，读它等于永远不排除。
+      excludeCredentials: this.credentials.list().map((c) => ({
+        id: c.credentialId,
+        // transports 有就给 —— 验证器据此决定用哪条接口去连。
+        ...(Array.isArray(c.transports) && c.transports.length > 0 ? { transports: c.transports } : {}),
+      })),
     })
     const session = this.sessions.create({
       hostId: this.hostId,
@@ -312,6 +319,7 @@ export class BindApi {
       hostId: this.hostId,
       userName: verified.userName,
       displayName: verified.displayName,
+      transports: verified.transports,
     })
     // **验完才消费**：失败的那次不会浪费掉一次绑定机会。
     const consumed = this.sessions.consume(pendingId)

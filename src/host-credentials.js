@@ -67,7 +67,7 @@ export class HostCredentialStore {
   }
 
   /** 绑定时调用。**同一 credentialId 重复绑定不报错，而是覆盖** —— 那是「更新凭据」。 */
-  put({ credentialId, publicKey, counter = 0, name, hostId, userName, status }) {
+  put({ credentialId, publicKey, counter = 0, name, hostId, userName, status, transports }) {
     const existing = this.data.credentials[credentialId]
     this.data.credentials[credentialId] = {
       credentialId,
@@ -84,6 +84,10 @@ export class HostCredentialStore {
       //
       // 更新已有凭据时保留原状态：重新注册一把已经在用的钥匙不该把它打回待激活。
       status: existing?.status ?? status ?? 'pending',
+      // **transports 要存**（2026-11-28）：注册时验证器报回来的接口类型
+      // （usb / nfc / internal …）。`excludeCredentials` 靠它决定用哪条接口
+      // 去比对，而**不存就等于每次都给一个残缺的排除项**。
+      transports: transports ?? existing?.transports ?? [],
       // **更新凭据时保留原版本号**：那台设备的旧票据该继续有效。
       ticketVersion: existing?.ticketVersion ?? 1,
       // **userName 要存**：作废时用它告诉用户去钥匙里删哪一条。

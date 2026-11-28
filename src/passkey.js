@@ -87,7 +87,7 @@ export class PasskeyService {
   }
 
   /** ① 注册开始：给浏览器生成 PublicKeyCredentialCreationOptions。 */
-  async beginRegistration({ userName, displayName, hostId, rpID, origin }) {
+  async beginRegistration({ userName, displayName, hostId, rpID, origin, excludeCredentials }) {
     // **userHandle 自己生成**：它将成为 `account`，所以不能从邮箱推出来
     // （推导出来的话，同一个人换密钥就会变成两个账号）。
     const userHandle = randomBytes(16).toString('base64url')
@@ -120,7 +120,12 @@ export class PasskeyService {
       userDisplayName: displayName ?? accountName,
       attestationType: 'none',
       // **必须排除已注册的凭据**，否则同一把钥匙会被注册两次。
-      excludeCredentials: [...this.credentials.values()].map((c) => ({ id: c.id })),
+      // **用调用方给的列表，不用自己的内存 Map**（2026-11-28 修）。
+      //
+      // 原来读 `this.credentials` —— 那是 PasskeyService 的内部表，
+      // **进程重启就空**。而真正已绑定的设备在 host 的凭据库里。
+      // 读错来源的后果：同一把钥匙能被反复注册，而设计明确说要排除。
+      excludeCredentials: excludeCredentials ?? [],
       authenticatorSelection: {
         // **不限制 attachment**（2026-11-27 改）。
         //
@@ -196,6 +201,8 @@ export class PasskeyService {
       // 否则验证 assertion 时没东西可验。这里给的是 base64url 字符串。
       publicKey: Buffer.from(credential.publicKey).toString('base64url'),
       counter: credential.counter,
+      // **transports 也交出去**：`excludeCredentials` 靠它决定用哪条接口比对。
+      transports: response.response.transports ?? [],
     }
   }
 

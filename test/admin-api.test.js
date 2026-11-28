@@ -370,3 +370,24 @@ test('expectedOrigin 也从中继地址取 —— 与 rp.id 同源', async () =>
   assert.equal(seen.rpID, 'dsh.g41.moe')
   assert.equal(seen.origin, 'https://dsh.g41.moe')
 })
+
+test('excludeCredentials 来自 host 凭据库，不是 PasskeyService 的内存表', async () => {
+  // 2026-11-28：原来读 this.credentials（进程重启就空），
+  // 于是同一把钥匙能被反复注册 —— 而设计明确说要排除。
+  const { api, credentials } = make()
+  api.saveServer('https://dsh.g41.moe')
+  credentials.put({ credentialId: 'already-bound', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID, transports: ['usb'] })
+
+  let seen = null
+  api.bindApi.passkey = {
+    async beginRegistration({ excludeCredentials }) {
+      seen = excludeCredentials
+      return { options: { challenge: 'C', rp: { id: 'dsh.g41.moe' } }, userHandle: 'U' }
+    },
+  }
+  await api.startBinding({
+    returnUrl: 'http://localhost:8625/api/passkey/panel',
+    requestOrigin: 'http://localhost:8625',
+  })
+  assert.deepEqual(seen, [{ id: 'already-bound', transports: ['usb'] }])
+})
