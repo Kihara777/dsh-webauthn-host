@@ -388,7 +388,23 @@ function renderServerForm(prefill) {
   serverBlock.appendChild(row)
 }
 
-document.getElementById('bind').onclick = async () => {
+// **点了绑定之后会有一段时间没有反馈**（中继页加载 + 碰钥匙），
+// 那期间按钮还开着，容易误触第二次。所以点下去就换成一个明确的等待态。
+function showWaiting() {
+  var btns = document.querySelectorAll('button')
+  for (var i = 0; i < btns.length; i++) btns[i].disabled = true
+  var tip = document.getElementById('waiting')
+  if (tip === null) {
+    tip = document.createElement('p')
+    tip.id = 'waiting'
+    tip.style.cssText = 'color:#fc6'
+    tip.textContent = '正在跳转到安全密钥页面…'
+    serverBlock.appendChild(tip)
+  }
+}
+
+document.getElementById('bind').onclick = async function () {
+  showWaiting()
   try {
     // 服务器地址已经记在 host 那边了（见上面的 renderServer），
     // 这里不再传 —— **单一来源**，避免「面板显示的」和「实际用的」不一致。

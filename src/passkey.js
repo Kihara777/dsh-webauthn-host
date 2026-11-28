@@ -87,7 +87,7 @@ export class PasskeyService {
   }
 
   /** ① 注册开始：给浏览器生成 PublicKeyCredentialCreationOptions。 */
-  async beginRegistration({ userName, displayName, hostId, rpID }) {
+  async beginRegistration({ userName, displayName, hostId, rpID, origin }) {
     // **userHandle 自己生成**：它将成为 `account`，所以不能从邮箱推出来
     // （推导出来的话，同一个人换密钥就会变成两个账号）。
     const userHandle = randomBytes(16).toString('base64url')
@@ -137,8 +137,11 @@ export class PasskeyService {
     this.challenges.set(options.challenge, {
       expiresAt: Date.now() + CHALLENGE_TTL_MS,
       kind: 'registration',
-      // **验证时要用同一个 rpID** —— 记在挑战记录里，而不是读构造函数。
+      // **验证时要用同一个 rpID 与 origin** —— 都记在挑战记录里，
+      // 而不是读构造函数。构造函数那份说的是「host 自己的部署环境」，
+      // 而绑定发生在**中继**的域名下（2026-11-28 实机踩到）。
       rpID: rpID ?? this.rpID,
+      origin: origin ?? this.origin,
       userHandle,
       userName: accountName,
       displayName: displayName ?? accountName,
@@ -148,7 +151,7 @@ export class PasskeyService {
   }
 
   /** ② 注册完成：校验 attestation，存凭据。 */
-  async finishRegistration({ response, userHandle, expectedRPID }) {
+  async finishRegistration({ response, userHandle, expectedRPID, expectedOrigin }) {
     const clientData = JSON.parse(Buffer.from(response.response.clientDataJSON, 'base64url').toString('utf8'))
     const consumed = this.#consumeChallenge(clientData.challenge, 'registration')
     if (!consumed.ok) return { ok: false, code: 'INVALID_CHALLENGE', detail: consumed.reason }
@@ -158,7 +161,7 @@ export class PasskeyService {
       verification = await verifyRegistrationResponse({
         response,
         expectedChallenge: clientData.challenge,
-        expectedOrigin: this.origin,
+        expectedOrigin: expectedOrigin ?? this.origin,
         expectedRPID: expectedRPID ?? this.rpID,
         requireUserVerification: false,
       })

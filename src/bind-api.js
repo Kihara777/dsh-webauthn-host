@@ -118,11 +118,25 @@ export class BindApi {
     // 从配置里读是错的 —— 那份配置说的是「面板自己的域名」，
     // 而绑定发生在**中继**的域名下。同一个值我们已经在跳转地址里用过，
     // 就直接从它取。
-    const rpID = new URL(base).hostname
+    // **rpID 与 origin 都从中继地址取**（2026-11-28 修第二次）。
+    //
+    // 两者说的是同一件事——「绑定发生在哪个网站」：
+    //
+    //     rpID   必须是那个网站的域名（浏览器强制）
+    //     origin 就是那个网站的完整 origin（验证时比对）
+    //
+    // 从配置里读是错的：配置说的是 host 自己的部署环境（harukax.lan），
+    // 而绑定页跑在中继那边（dsh.g41.moe）。上一次我只改了 rpID，
+    // 于是 rp.id 对了、而 expectedOrigin 还对不上 —— 表现是
+    // `VERIFICATION_FAILED`，**钥匙里存下了记录，但 host 验不过**。
+    const serverUrl_ = new URL(base)
+    const rpID = serverUrl_.hostname
+    const expectedOrigin = serverUrl_.origin
     const { options, userHandle } = await this.passkey.beginRegistration({
       hostId: this.hostId,
       displayName: label,
       rpID,
+      origin: expectedOrigin,
     })
     const session = this.sessions.create({
       hostId: this.hostId,
@@ -134,6 +148,7 @@ export class BindApi {
     // userHandle 要留着 —— complete 时校验用。
     session.userHandle = userHandle
     session.rpID = rpID
+    session.expectedOrigin = expectedOrigin
     session.options = options
     // 拼给浏览器的那条地址 —— pendingId 与 returnUrl 都在查询串里。
     // ## 一切能藏的，都藏在 fragment 里（2026-11-28 定稿）
@@ -285,6 +300,7 @@ export class BindApi {
       // **验证也要用同一个 rpID** —— 否则自己生成的那份 options
       // 和自己验的那次对不上，而表现是「碰了钥匙但验证失败」。
       expectedRPID: session.rpID,
+      expectedOrigin: session.expectedOrigin,
     })
     if (!verified.ok) return { ok: false, code: verified.code ?? 'VERIFICATION_FAILED' }
 

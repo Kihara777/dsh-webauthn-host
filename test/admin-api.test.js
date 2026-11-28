@@ -349,3 +349,24 @@ test('rp.id 用中继域名的 hostname，不是面板的域名', async () => {
   // **绑定页在那个域名下**，所以 rp.id 必须是它。
   assert.equal(result.options.rp.id, 'dsh.g41.moe')
 })
+
+test('expectedOrigin 也从中继地址取 —— 与 rp.id 同源', async () => {
+  // 2026-11-28 第二次踩：只改了 rp.id，没改 expectedOrigin，
+  // 于是钥匙里存下了记录而 host 验不过（VERIFICATION_FAILED）。
+  const { api } = make()
+  api.saveServer('https://dsh.g41.moe')
+  let seen = null
+  api.bindApi.passkey = {
+    async beginRegistration({ rpID, origin }) {
+      seen = { rpID, origin }
+      return { options: { challenge: 'CHAL', rp: { id: rpID } }, userHandle: 'UH' }
+    },
+  }
+  await api.startBinding({
+    returnUrl: 'http://harukax.lan:8625/api/passkey/panel',
+    requestOrigin: 'http://harukax.lan:8625',
+  })
+  // **两者必须说的是同一件事**：绑定发生在哪个网站。
+  assert.equal(seen.rpID, 'dsh.g41.moe')
+  assert.equal(seen.origin, 'https://dsh.g41.moe')
+})
