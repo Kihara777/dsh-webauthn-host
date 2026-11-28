@@ -146,7 +146,34 @@ export class BindApi {
     const base = this.#resolveServer(serverUrl)
     if (base === undefined) return { ok: false, code: 'SERVER_NOT_ALLOWED' }
     const redirectUrl = new URL(base)
-    const hash = new URLSearchParams({ p: session.id, c: session.challenge, r: returnUrl })
+    // **整份 options 进 fragment**（2026-11-28 她确认代价可接受）。
+    //
+    // 原来只放 challenge，绑定页于是自己编了一份 user —— 结果钥匙里记下的
+    // 是 `dsh-remote`，而设计要的是 hostId 与 host name。
+    //
+    // options 里有几处二进制（user.id、challenge），JSON 里是 base64url 字符串，
+    // **由绑定页自己解码**。这样数据仍然只在浏览器与 host 之间流动，
+    // 中继看不到任何一个字节。
+    const optionsEncoded = Buffer.from(JSON.stringify({
+      // 只挑宿主需要的那几样；不要整份 options 原样塞 —— 里面可能有
+      // 与本次绑定无关的字段，塞进去只是让 URL 更长。
+      rp: options.rp,
+      user: options.user,
+      challenge: options.challenge,
+      pubKeyCredParams: options.pubKeyCredParams,
+      excludeCredentials: options.excludeCredentials,
+      authenticatorSelection: options.authenticatorSelection,
+      timeout: options.timeout,
+      attestation: options.attestation,
+    })).toString('base64url')
+
+    const hash = new URLSearchParams({
+      p: session.id,
+      r: returnUrl,
+      // `o` = options。保留 `c` 是为了让旧的绑定页仍能工作 —— 它只读 challenge。
+      o: optionsEncoded,
+      c: options.challenge,
+    })
     redirectUrl.hash = hash.toString()
     return {
       ok: true,
