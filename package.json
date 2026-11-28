@@ -38,10 +38,6 @@
     "src/*.js",
     "locale/*.json",
     "docs",
-    "icon.svg",
-    "package-lock.json"
-  ],
-  "bundleDependencies": [
-    "@simplewebauthn/server"
+    "icon.svg"
   ]
 }
