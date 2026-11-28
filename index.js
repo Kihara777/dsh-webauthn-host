@@ -31,17 +31,22 @@ import { handle, whenFinished } from './src/handler.js'
 
 export const name = 'passkey'
 
+// **必须是 required，不是 optional**（2026-11-28 实机踩到）。
+//
+// 写成 `optional: ['webServer']` 时插件状态停在
+//   `pending (waiting for service: optional)`
+// 而 `apply` 里 `ctx.get('webServer', false)` 拿到 undefined，直接 return ——
+// **界面显示「已加载」，路由却一条都没挂**，没有任何报错。
+//
+// `required` 让 Cordis 等到 webServer 真的出现再调 apply。
 export const inject = {
-  optional: ['webServer'],
+  required: ['webServer'],
 }
 
 export function apply(ctx, config = {}) {
-  const webServer = ctx.get?.('webServer', false)
-  if (webServer === undefined) {
-    // **不静默跳过**：没挂上就该说一声，否则面板打不开而没人知道为什么。
-    ctx.logger?.warn?.('passkey: webServer 不可用，管理面板未挂载')
-    return
-  }
+  // required 之后这里一定能拿到；拿不到说明约定被破坏，**该炸就炸**。
+  // 静默 return 的代价是「界面显示已加载、路由一条没挂」，而那种状态查起来最费时。
+  const webServer = ctx.webServer
 
   const rpID = config.rpID ?? 'localhost'
   const origin = config.origin ?? 'http://localhost:8625'
