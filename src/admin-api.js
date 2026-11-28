@@ -189,13 +189,13 @@ export class AdminApi {
   }
 
   /** 绑定入口 —— 把 returnUrl 白名单校验交给 BindApi。 */
-  async startBinding({ returnUrl, label, serverUrl }) {
+  async startBinding({ returnUrl, label, serverUrl, requestOrigin }) {
     // **没有记住的服务器就不许绑** —— 插件不替用户假定任何一台。
     const remembered = this.credentials.getServer()
     const target = serverUrl ?? remembered?.origin
     if (target === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
     if (this.bindApi === undefined) return { ok: false, code: 'BINDING_DISABLED' }
-    return this.bindApi.begin({ returnUrl, label, serverUrl: target })
+    return this.bindApi.begin({ returnUrl, label, serverUrl: target, requestOrigin })
   }
 }
 

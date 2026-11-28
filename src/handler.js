@@ -47,6 +47,23 @@ export function isLoopback(req) {
   return raw === '127.0.0.1' || raw === '::1' || raw === '::ffff:127.0.0.1'
 }
 
+/**
+ * 从请求里重建 origin。
+ *
+ * **不能信 body 里的任何 origin** —— 那正是要被校验的东西。
+ * Host 头 + 反代给的协议头就是唯一来源。
+ *
+ * 反代（lighttpd）会带 `X-Forwarded-Proto`；没有就按 http 算。
+ */
+export function requestOriginOf(req) {
+  const host = req.headers?.host
+  if (typeof host !== 'string' || host === '') return undefined
+  const forwarded = req.headers?.['x-forwarded-proto']
+  const proto = typeof forwarded === 'string' && forwarded !== '' ? forwarded.split(',')[0].trim() : 'http'
+  if (proto !== 'http' && proto !== 'https') return undefined
+  return proto + '://' + host
+}
+
 function json(res, status, body) {
   res.writeHead(status, JSON_HEADERS)
   res.end(JSON.stringify(body))
@@ -106,6 +123,7 @@ export async function handle(req, res, deps, options = {}) {
         if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
         const result = await deps.bindApi.begin({
           returnUrl: body.returnUrl, label: body.label, serverUrl: body.serverUrl,
+          requestOrigin: requestOriginOf(req),
         })
         return json(res, result.ok ? 200 : 400, result)
       }
@@ -152,6 +170,7 @@ export async function handle(req, res, deps, options = {}) {
       if (path === '/bind') {
         const result = await deps.admin.startBinding({
           returnUrl: body.returnUrl, label: body.label, serverUrl: body.serverUrl,
+          requestOrigin: requestOriginOf(req),
         })
         return json(res, result.ok ? 200 : 400, result)
       }

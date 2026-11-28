@@ -21,7 +21,7 @@ import { join } from 'node:path'
 const HOST_ID = '01JGXQ000000000000000000AA'
 
 /** 伪造一次请求 + 捕获响应。 */
-function fakeReq({ method = 'GET', url = '/', body, remoteAddress = '127.0.0.1', headers = {} } = {}) {
+function fakeReq({ method = 'GET', url = '/', body, remoteAddress = '127.0.0.1', headers = { host: 'localhost:8625' } } = {}) {
   const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
   return {
     method,
@@ -100,7 +100,9 @@ test('匿名入口：非回环也能发起绑定 —— 兜底改成了「待激
   const deps = makeDeps()
   deps.admin.saveServer('https://relay.test')
   const result = await run(deps, {
-    method: 'POST', url: '/api/passkey-bind/bind/begin', body: { returnUrl: 'http://localhost/x' },
+    method: 'POST', url: '/api/passkey-bind/bind/begin',
+    // **returnUrl 要与请求同源**（判据改过了）。
+    body: { returnUrl: 'http://localhost:8625/api/passkey/panel' },
     // 手机上访问时就是局域网地址，不是回环。
     remoteAddress: '192.168.31.5',
   }, { allowAnonymous: true })

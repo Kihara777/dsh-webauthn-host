@@ -167,7 +167,7 @@ test('没有 bindApi 时，发起绑定被拒而不是崩', async () => {
     activeCredentials: new ActiveCredentials(),
     hostId: HOST_ID,
   })
-  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
+  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin', requestOrigin: 'http://localhost:8625' })
   assert.equal(result.ok, false)
   // **顺序变了**：先查「服务器设过没有」，再查「绑定有没有启用」。
   // 前者更靠前，因为它是最先必须满足的前提。
@@ -183,7 +183,7 @@ test('空库的列表是空数组，不是 undefined', () => {
 
 test('**没设过服务器就不许绑** —— 插件不替用户假定任何一台', async () => {
   const { api } = make()
-  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
+  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin', requestOrigin: 'http://localhost:8625' })
   // 2026-11-28 改：原来会退回配置里的默认地址，那等于替用户做主。
   assert.equal(result.ok, false)
   assert.equal(result.code, 'SERVER_NOT_SET')
@@ -192,7 +192,7 @@ test('**没设过服务器就不许绑** —— 插件不替用户假定任何�
 test('设过服务器之后用记住的那台', async () => {
   const { api } = make()
   api.saveServer('https://relay.test')
-  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
+  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin', requestOrigin: 'http://localhost:8625' })
   assert.equal(result.ok, true)
   assert.match(result.redirectUrl, /^https:\/\/relay\.test\/passkey\/bind/)
 })
@@ -202,6 +202,7 @@ test('拒绝 http 的服务器 —— 那里 WebAuthn 根本不可用', async ()
   const result = await api.startBinding({
     returnUrl: 'http://localhost:8625/admin',
     serverUrl: 'http://insecure.test',
+    requestOrigin: 'http://localhost:8625',
   })
   // **安全上下文是硬要求**：http 下 navigator.credentials 直接不存在，
   // 而那个报错完全看不出原因。宁可在这一步就拒。
@@ -212,7 +213,7 @@ test('拒绝 http 的服务器 —— 那里 WebAuthn 根本不可用', async ()
 test('白名单里的服务器可以用 —— 同一把钥匙能绑多台', async () => {
   const { api } = make({ allowedServers: ['https://other.test', 'https://third.test'] })
   for (const serverUrl of ['https://other.test', 'https://third.test']) {
-    const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin', serverUrl })
+    const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin', serverUrl, requestOrigin: 'http://localhost:8625' })
     assert.equal(result.ok, true, serverUrl)
     assert.match(result.redirectUrl, new RegExp('^' + serverUrl.replace('.', '\\.')))
   }
@@ -224,6 +225,7 @@ test('不在白名单里的服务器被拒，且不静默改用配置那台', as
   const result = await api.startBinding({
     returnUrl: 'http://localhost:8625/admin',
     serverUrl: 'https://evil.test',
+    requestOrigin: 'http://localhost:8625',
   })
   assert.equal(result.ok, false)
   assert.equal(result.code, 'SERVER_NOT_ALLOWED')
@@ -236,6 +238,7 @@ test('带凭据的服务器 URL 被拒', async () => {
   const result = await api.startBinding({
     returnUrl: 'http://localhost:8625/admin',
     serverUrl: 'https://user:pass@evil.test',
+    requestOrigin: 'http://localhost:8625',
   })
   assert.equal(result.code, 'SERVER_NOT_ALLOWED')
 })
@@ -287,4 +290,45 @@ test('保存后 currentServer 读得到，重启也还在', async () => {
 test('没设过服务器时 currentServer 是 null', () => {
   const { api } = make()
   assert.equal(api.currentServer(), null)
+})
+
+// ── returnUrl：同源判据（2026-11-28 她定的）────────────────────
+
+test('returnUrl 与请求同源时放行 —— 局域网域名也行了', async () => {
+  const { api } = make()
+  api.saveServer('https://relay.test')
+  // 用户在手机上用 harukax.lan 打开面板，跳回同一个地址就该允许。
+  const result = await api.startBinding({
+    returnUrl: 'http://harukax.lan:8625/api/passkey/panel',
+    requestOrigin: 'http://harukax.lan:8625',
+  })
+  assert.equal(result.ok, true)
+})
+
+test('returnUrl 指向别处时拒 —— 那才是开放重定向', async () => {
+  const { api } = make()
+  api.saveServer('https://relay.test')
+  const result = await api.startBinding({
+    returnUrl: 'https://evil.example/steal',
+    requestOrigin: 'http://harukax.lan:8625',
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'RETURN_URL_NOT_ALLOWED')
+})
+
+test('同主机不同端口也算不同源', async () => {
+  const { api } = make()
+  api.saveServer('https://relay.test')
+  const result = await api.startBinding({
+    returnUrl: 'http://harukax.lan:9999/x',
+    requestOrigin: 'http://harukax.lan:8625',
+  })
+  assert.equal(result.code, 'RETURN_URL_NOT_ALLOWED')
+})
+
+test('没有 requestOrigin 时一律拒 —— 没有可比的基准', async () => {
+  const { api } = make()
+  api.saveServer('https://relay.test')
+  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
+  assert.equal(result.code, 'RETURN_URL_NOT_ALLOWED')
 })

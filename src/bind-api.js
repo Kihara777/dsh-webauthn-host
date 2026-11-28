@@ -32,7 +32,30 @@ import { BINDING_TTL_MS } from './binding-sessions.js'
  *   · localhost / 127.0.0.1 的任意端口（本机管理页）
  *   · 显式配置的 host 地址（她可能通过局域网域名访问 admin）
  */
-export function isAllowedReturnUrl(value, allowlist = []) {
+/**
+ * `returnUrl` 是否可接受。
+ *
+ * ## 判据：**跳回请求自己来的那个 origin**（2026-11-28 她定的）
+ *
+ * 原来是一份写死的白名单（localhost / 127.0.0.1 / 配置的主机名）。
+ * 那份名单有两个问题：
+ *
+ *   · 用户在局域网域名下打开面板（harukax.lan），就永远绑不了
+ *   · 名单要人维护，而它维护的唯一目的就是防开放重定向
+ *
+ * 而 `returnUrl` 的用处只有一个：**跳回 host 自己的面板**。
+ * 所以真正的判据是「它是不是当前请求的 origin」——
+ *
+ *     从哪来的请求，就只能跳回哪
+ *
+ * 攻击者把 returnUrl 指到别处，origin 就对不上，直接拒。
+ * **不需要维护名单，也没有开放重定向的空间。**
+ *
+ * @param {string} value 待校验的 returnUrl
+ * @param {string} requestOrigin 当前请求的 origin（例如 `http://harukax.lan:8625`）
+ */
+export function isAllowedReturnUrl(value, requestOrigin) {
+  if (typeof value !== 'string' || typeof requestOrigin !== 'string') return false
   let url
   try {
     url = new URL(value)
@@ -42,9 +65,8 @@ export function isAllowedReturnUrl(value, allowlist = []) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
   // **不允许带凭据**：`http://user:pass@host/` 这种形态能把跳转变成钓鱼。
   if (url.username !== '' || url.password !== '') return false
-  const host = url.hostname
-  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') return true
-  return allowlist.includes(host)
+  // **同源**才放行 —— 这一条同时挡住了开放重定向与跨站跳转。
+  return url.origin === requestOrigin
 }
 
 export class BindApi {
@@ -78,8 +100,8 @@ export class BindApi {
    * 首次绑定（`credentials.size === 0`）没有旧凭据可授权，
    * 那时只能靠物理在场：能点这个按钮的人就是能碰这台机器的人。
    */
-  async begin({ returnUrl, label, serverUrl }) {
-    if (!isAllowedReturnUrl(returnUrl, this.returnUrlAllowlist)) {
+  async begin({ returnUrl, label, serverUrl, requestOrigin }) {
+    if (!isAllowedReturnUrl(returnUrl, requestOrigin)) {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
     }
     const isFirstBind = this.credentials.size === 0
