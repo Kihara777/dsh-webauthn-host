@@ -254,3 +254,4 @@ test('重新注册一把已在用的钥匙，不打回待激活', () => {
   // **已有的授权不该因为一次更新被撤销** —— 那会让用户莫名断线。
   assert.equal(deps.credentials.get('a').status, 'active')
 })
+
