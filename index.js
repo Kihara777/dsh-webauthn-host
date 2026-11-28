@@ -76,6 +76,22 @@ export function apply(ctx, config = {}) {
   const deps = { passkey, credentials, activeCredentials, sessions, bindApi, admin, hostId }
 
   // 管理路由：**要求已登录**。它是动钥匙的地方，不该匿名可达。
+  // **面板页本身匿名可达**（2026-11-28 实机踩到）。
+  //
+  // 它只是一张 HTML，里面没有秘密数据 —— 列表由页面自己再发请求拿。
+  // 而建它在 required 下会坏掉一件真事：绑定页做完 WebAuthn 之后
+  // 从 `dsh.g41.moe` 跳回来，浏览器**不会**带着 harukax.lan 的 cookie
+  // （跨站跳转 + SameSite），于是面板直接 `unauthorized` ——
+  // 而那时 attestation 已经拿到，结果就这么丢了。
+  //
+  // **只放开这一个路径**，其余管理动作仍然要登录。
+  const disposePanel = webServer.register({
+    kind: 'exact',
+    path: '/api/passkey/panel',
+    auth: 'anonymous',
+    handler: (req, res) => handle(req, res, deps),
+  })
+
   const disposeAdmin = webServer.register({
     kind: 'prefix',
     path: '/api/passkey',
@@ -92,6 +108,7 @@ export function apply(ctx, config = {}) {
   })
 
   ctx.effect?.(() => () => {
+    disposePanel?.()
     disposeAdmin?.()
     disposeBind?.()
     // 把还开着的响应收干净 —— 卸载时挂着一条连接会让 dsh 关不掉。
