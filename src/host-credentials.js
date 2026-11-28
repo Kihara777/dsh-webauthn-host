@@ -31,7 +31,7 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-const EMPTY = { version: 1, credentials: {} }
+const EMPTY = { version: 1, credentials: {}, server: null }
 
 export class HostCredentialStore {
   /**
@@ -107,6 +107,22 @@ export class HostCredentialStore {
     entry.activatedAt = Date.now()
     this.#save()
     return { ok: true, status: 'active' }
+  }
+
+  /**
+   * 记住这台 host 用哪台中继（2026-11-28 她定的）。
+   *
+   * **没有默认值** —— 用哪台是用户的选择，不该由插件替他假定。
+   * 存下来的地址会常驻在面板上，可随时改。
+   */
+  setServer(server) {
+    this.data.server = server === null ? null : { ...server, savedAt: Date.now() }
+    this.#save()
+    return this.data.server
+  }
+
+  getServer() {
+    return this.data.server ?? null
   }
 
   /** 这把钥匙现在能不能用来连接。**待激活的不能用。** */

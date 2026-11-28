@@ -36,7 +36,7 @@ function make(overrides = {}) {
       async finishLogin() { return { ok: true, credentialId: 'x' } },
     },
   })
-  const api = new AdminApi({ credentials, activeCredentials, hostId: HOST_ID, bindApi })
+  const api = new AdminApi({ credentials, activeCredentials, hostId: HOST_ID, bindApi, fetchImpl: overrides.fetchImpl })
   return { api, credentials, activeCredentials }
 }
 
@@ -169,7 +169,9 @@ test('没有 bindApi 时，发起绑定被拒而不是崩', async () => {
   })
   const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
   assert.equal(result.ok, false)
-  assert.equal(result.code, 'BINDING_DISABLED')
+  // **顺序变了**：先查「服务器设过没有」，再查「绑定有没有启用」。
+  // 前者更靠前，因为它是最先必须满足的前提。
+  assert.equal(result.code, 'SERVER_NOT_SET')
 })
 
 test('空库的列表是空数组，不是 undefined', () => {
@@ -179,8 +181,17 @@ test('空库的列表是空数组，不是 undefined', () => {
 
 // ── 服务器地址由发起者指定（2026-11-28 她定的）───────────────────
 
-test('不指定服务器时用配置里那台', async () => {
+test('**没设过服务器就不许绑** —— 插件不替用户假定任何一台', async () => {
   const { api } = make()
+  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
+  // 2026-11-28 改：原来会退回配置里的默认地址，那等于替用户做主。
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'SERVER_NOT_SET')
+})
+
+test('设过服务器之后用记住的那台', async () => {
+  const { api } = make()
+  api.saveServer('https://relay.test')
   const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
   assert.equal(result.ok, true)
   assert.match(result.redirectUrl, /^https:\/\/relay\.test\/passkey\/bind/)
@@ -227,4 +238,53 @@ test('带凭据的服务器 URL 被拒', async () => {
     serverUrl: 'https://user:pass@evil.test',
   })
   assert.equal(result.code, 'SERVER_NOT_ALLOWED')
+})
+
+// ── 中继设置的保存与探测（2026-11-28）─────────────────────────
+
+test('探测：地址不合法（http）被拒', async () => {
+  const { api } = make()
+  const result = await api.probeServer('http://insecure.test')
+  // **http 一律拒**：绑定页要在安全上下文里跑 WebAuthn。
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'INVALID_URL')
+})
+
+test('探测：没写协议时自动补 https', async () => {
+  const { api } = make({ fetchImpl: async (url) => ({ ok: true, url }) })
+  const result = await api.probeServer('dsh.example.com')
+  // 用户会填 `dsh.example.com` 而 new URL 会抛 —— 替他补协议才对。
+  assert.equal(result.ok, true)
+  assert.equal(result.server, 'https://dsh.example.com')
+})
+
+test('探测：服务不在时给 UNREACHABLE，不是崩掉', async () => {
+  const { api } = make({ fetchImpl: async () => { throw new Error('ECONNREFUSED') } })
+  const result = await api.probeServer('https://down.example')
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'UNREACHABLE')
+})
+
+test('探测：返回非 200 时不算 DSH 服务器', async () => {
+  const { api } = make({ fetchImpl: async () => ({ ok: false, status: 404 }) })
+  const result = await api.probeServer('https://not-dsh.example')
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'NOT_A_DSH_SERVER')
+})
+
+test('保存后 currentServer 读得到，重启也还在', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'srv-'))
+  const path = join(dir, 'creds.json')
+  const creds = new HostCredentialStore(path)
+  const api = new AdminApi({ credentials: creds, activeCredentials: new ActiveCredentials(), hostId: HOST_ID })
+  api.saveServer('https://relay.test')
+  assert.equal(api.currentServer().origin, 'https://relay.test')
+  // **落盘**：重启后还在，否则用户每次开机都要重设。
+  const reloaded = new HostCredentialStore(path)
+  assert.equal(reloaded.getServer().origin, 'https://relay.test')
+})
+
+test('没设过服务器时 currentServer 是 null', () => {
+  const { api } = make()
+  assert.equal(api.currentServer(), null)
 })

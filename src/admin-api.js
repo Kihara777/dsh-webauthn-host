@@ -30,7 +30,9 @@ export class AdminApi {
    * @param {import('./account-tokens.js').ActiveCredentials} options.activeCredentials
    * @param {import('./bind-api.js').BindApi} [options.bindApi]
    */
-  constructor({ credentials, activeCredentials, bindApi, hostId }) {
+  constructor({ credentials, activeCredentials, bindApi, hostId, fetchImpl }) {
+    // 探测用。**注入是为了测试里不打真网络。**
+    this.fetchImpl = fetchImpl ?? globalThis.fetch
     this.credentials = credentials
     this.activeCredentials = activeCredentials
     this.bindApi = bindApi
@@ -148,11 +150,81 @@ export class AdminApi {
     return { ok: true, credentialId, status: 'active' }
   }
 
+  /** 当前记住的中继（可能是 null —— 那表示还没设过）。 */
+  currentServer() {
+    return this.credentials.getServer()
+  }
+
+  /**
+   * 探测一个地址是不是能用的中继。
+   *
+   * **现在只验「服务在不在」**（2026-11-28 她定的）：
+   * 打它的 `/health`，200 就算过。以后可以加更多判据
+   * （版本、能力表），但那要先有「中继该长什么样」的约定。
+   *
+   * 返回里带 `ok` 与**探测到的实际地址** —— 用户填 `dsh.g41.moe`
+   * 没写协议时，我们替他补成 https 再存。
+   */
+  async probeServer(raw) {
+    const normalized = normalizeServerUrl(raw)
+    if (normalized === undefined) return { ok: false, code: 'INVALID_URL' }
+    let response
+    try {
+      response = await this.fetchImpl(normalized + '/health', {
+        method: 'GET',
+        // **超时要短**：面板上点一下等十秒会让人以为坏了。
+        signal: AbortSignal.timeout(5000),
+      })
+    } catch {
+      return { ok: false, code: 'UNREACHABLE', server: normalized }
+    }
+    if (!response.ok) return { ok: false, code: 'NOT_A_DSH_SERVER', server: normalized, status: response.status }
+    return { ok: true, server: normalized }
+  }
+
+  /** 保存探测通过的中继地址。**只接受探测通过过的**，见 handler。 */
+  saveServer(server) {
+    this.credentials.setServer({ origin: server })
+    return { ok: true, server }
+  }
+
   /** 绑定入口 —— 把 returnUrl 白名单校验交给 BindApi。 */
   async startBinding({ returnUrl, label, serverUrl }) {
+    // **没有记住的服务器就不许绑** —— 插件不替用户假定任何一台。
+    const remembered = this.credentials.getServer()
+    const target = serverUrl ?? remembered?.origin
+    if (target === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
     if (this.bindApi === undefined) return { ok: false, code: 'BINDING_DISABLED' }
-    return this.bindApi.begin({ returnUrl, label, serverUrl })
+    return this.bindApi.begin({ returnUrl, label, serverUrl: target })
   }
 }
 
 export { isAllowedReturnUrl }
+
+/**
+ * 把用户填的地址规范化。
+ *
+ * **补协议是这里最要紧的一件事**：用户会填 `dsh.g41.moe`，
+ * 而 `new URL('dsh.g41.moe')` 会抛，于是校验失败、提示「地址不合法」——
+ * 而用户觉得自己填的就是对的。
+ *
+ * 明确要求 https（WebAuthn 要安全上下文），但**允许省略协议**。
+ */
+export function normalizeServerUrl(raw) {
+  if (typeof raw !== 'string') return undefined
+  const text = raw.trim()
+  if (text === '') return undefined
+  // 没写协议就补 https —— 那是我们唯一接受的那个。
+  const withScheme = /^https?:/i.test(text) ? text : 'https://' + text
+  let url
+  try {
+    url = new URL(withScheme)
+  } catch {
+    return undefined
+  }
+  // **http 一律拒**：绑定页要在安全上下文里跑 WebAuthn。
+  if (url.protocol !== 'https:') return undefined
+  if (url.username !== '' || url.password !== '') return undefined
+  // 只留 origin：路径由我们决定（/passkey/bind）。
+  return url.origin
+}

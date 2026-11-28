@@ -181,10 +181,14 @@ export class BindApi {
     if (this.allowedServers.length > 0 && !this.allowedServers.includes(url.origin)) {
       return undefined
     }
-    if (this.allowedServers.length === 0 && serverUrl !== undefined) {
-      // 显式指定了却不是白名单里的 —— 宁可拒，也不静默用别的。
-      return undefined
-    }
+    // **白名单存在时才校验白名单**（2026-11-28 改）。
+    //
+    // 原来的逻辑是「名单为空 + 显式指定 = 拒」，那是错的：
+    // 现在 serverUrl 一定来自用户在面板上设过的地址（并且探测通过），
+    // 而不是一个来路不明的值。**空名单意味着「不额外限制」，
+    // 不是「只认配置里那台」。**
+    //
+    // 名单非空时仍然严格校验 —— 那是部署方主动加的限制。
     url.pathname = '/passkey/bind'
     return url.href
   }
