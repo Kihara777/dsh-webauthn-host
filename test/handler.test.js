@@ -264,3 +264,28 @@ test('重新注册一把已在用的钥匙，不打回待激活', () => {
   assert.equal(deps.credentials.get('a').status, 'active')
 })
 
+
+test('面板脚本能解析跳回来的 attestation', async () => {
+  const deps = makeDeps()
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/passkey/panel' }), res, deps)
+  const html = res.captured.body
+
+  // 这一段是「浏览器直接把结果交给 host」的落点 —— 它坏了，
+  // 绑定页做完 WebAuthn 之后结果就丢了，而表现是「碰了钥匙但没反应」。
+  assert.match(html, /location\.hash/, '面板没有读 fragment')
+  assert.match(html, /history\.replaceState/, '读完没有清 hash —— attestation 会留在历史里')
+  assert.match(html, /\/api\/passkey-bind\/bind\/complete/, '没有把结果交给 host')
+})
+
+test('清 hash 在发请求之前 —— 失败也不留那条 URL', async () => {
+  const deps = makeDeps()
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/passkey/panel' }), res, deps)
+  const html = res.captured.body
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
+  const clearAt = script.indexOf('history.replaceState')
+  const fetchAt = script.indexOf('/api/passkey-bind/bind/complete')
+  // **顺序有意义**：先清再发，请求失败时那条带 attestation 的 URL 也不在了。
+  assert.ok(clearAt > 0 && fetchAt > 0 && clearAt < fetchAt, '清 hash 应当在发请求之前')
+})

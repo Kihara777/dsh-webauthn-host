@@ -408,6 +408,58 @@ document.getElementById('bind').onclick = async () => {
   }
 }
 
+// ── 接收绑定页跳回来时的 attestation（2026-11-28）──────────────
+//
+// 绑定页做完 WebAuthn 之后 302 回这里，把结果带在 **fragment** 里：
+//
+//     #att=<base64url(JSON)>&p=<pendingId>
+//
+// fragment 不经过任何服务器 —— **包括中继**。所以这一步是
+// 「浏览器直接把结果交给 host」，中继自始至终没见过它。
+//
+// **读完立刻清掉 hash**：attestation 虽然用一次就失效，但它含公钥，
+// 不该留在浏览器历史里。
+;(function takeReturnedAttestation() {
+  var raw = location.hash.slice(1)
+  if (!raw) return
+  var params = new URLSearchParams(raw)
+  var att = params.get('att')
+  var pid = params.get('p')
+  if (!att || !pid) return
+
+  // **先清 hash 再发请求**：失败也不让那条 URL 留在历史里。
+  history.replaceState(null, '', location.pathname + location.search)
+
+  log('→ 收到钥匙响应，正在验证…')
+
+  var decoded
+  try {
+    var bin = atob(att.split('-').join('+').split('_').join('/'))
+    var bytes = new Uint8Array(bin.length)
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    decoded = JSON.parse(new TextDecoder().decode(bytes))
+  } catch (e) {
+    log('✘ 无法解析钥匙响应：' + e.message, 'bad')
+    return
+  }
+
+  fetch('/api/passkey-bind/bind/complete', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pendingId: pid, credential: decoded }),
+  })
+    .then(function (res) {
+      return res.json().then(function (data) { return { res: res, data: data } })
+    })
+    .then(function (r) {
+      if (!r.res.ok || r.data.ok === false) throw new Error(r.data.code || ('HTTP ' + r.res.status))
+      // **绑上是「待激活」，不是「可用」** —— 那一步要人来点。
+      log('✔ 已收到这把钥匙。它是「待激活」状态，点上面的「启用」之后才能连接。', 'ok')
+      return refresh()
+    })
+    .catch(function (e) { log('✘ ' + e.message, 'bad') })
+})()
+
 api('GET', 'server')
   .then(function (r) { renderServer(r.server) })
   .catch(function (e) { log('✘ 读取中继设置失败：' + e.message, 'bad') })
