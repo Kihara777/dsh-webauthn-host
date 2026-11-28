@@ -50,3 +50,16 @@ test('槽注册用 id 不是 key', () => {
 test('脚本能通过语法检查', () => {
   assert.doesNotThrow(() => new Function(code))
 })
+
+test('用宿主的 CSS 变量，不写死颜色', () => {
+  // 写死颜色在深色/浅色切换时会瞎。
+  assert.ok(code.includes('var(--dsw-'), '没有使用宿主设计令牌')
+  // 允许 currentColor 与 transparent —— 那两个跟着上下文走。
+  for (const hard of ['#fff', '#000', 'rgb(', 'color:white', 'color:black']) {
+    assert.ok(!code.includes(hard), '写死了颜色：' + hard)
+  }
+})
+
+test('用上槽给的 wide —— 否则展开态是一排小方块', () => {
+  assert.ok(code.includes('props?.wide') || code.includes('props.wide'), '没有读 props.wide')
+})
