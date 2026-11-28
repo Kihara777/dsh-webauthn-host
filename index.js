@@ -42,7 +42,12 @@ export const name = 'passkey'
 //
 // 说明这个版本读的是数组形态；对象形态的 `required` 它不认识，
 // 于是名字解析不出来，永远等下去。
-export const inject = ['webServer']
+// **要连 `connection` 一起 inject**（2026-11-28 第四次踩在这里）。
+//
+// 只写 `['webServer']` 时插件停在 pending；而 dsh-api-balance 写的是
+// `['connection', 'webServer']` —— `webServer` 这个服务是由 connection
+// 那条链路带出来的，**不先 inject 它，webServer 永远不会就绪**。
+export const inject = ['connection', 'webServer']
 
 export function apply(ctx, config = {}) {
   // required 之后这里一定能拿到；拿不到说明约定被破坏，**该炸就炸**。
