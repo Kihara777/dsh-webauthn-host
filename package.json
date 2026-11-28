@@ -12,22 +12,6 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
-  "files": [
-    "index.js",
-    "client.js",
-    "cordis.patch.yml",
-    "src/handler.js",
-    "src/host-credentials.js",
-    "src/account-tokens.js",
-    "src/binding-sessions.js",
-    "src/bind-api.js",
-    "src/admin-api.js",
-    "src/passkey.js",
-    "locale/*.json",
-    "docs",
-    "icon.svg",
-    "package-lock.json"
-  ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -46,5 +30,18 @@
   },
   "scripts": {
     "test": "node --test --test-timeout=30000 \"test/**/*.test.js\""
-  }
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "src/*.js",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "package-lock.json"
+  ],
+  "bundleDependencies": [
+    "@simplewebauthn/server"
+  ]
 }
