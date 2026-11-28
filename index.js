@@ -31,17 +31,18 @@ import { handle, whenFinished } from './src/handler.js'
 
 export const name = 'passkey'
 
-// **必须是 required，不是 optional**（2026-11-28 实机踩到）。
+// **用数组形态**（2026-11-28 第三次踩在这里）。
 //
-// 写成 `optional: ['webServer']` 时插件状态停在
-//   `pending (waiting for service: optional)`
-// 而 `apply` 里 `ctx.get('webServer', false)` 拿到 undefined，直接 return ——
-// **界面显示「已加载」，路由却一条都没挂**，没有任何报错。
+// 日志里两次：
+//     pending (waiting for service: optional)   ← 对象形态 optional
+//     pending (waiting for service: required)   ← 对象形态 required
 //
-// `required` 让 Cordis 等到 webServer 真的出现再调 apply。
-export const inject = {
-  required: ['webServer'],
-}
+// 两次都停在 pending，而 `dsh-api-balance` 用的是**数组形态**：
+//     export const inject = ["connection", "webServer"];
+//
+// 说明这个版本读的是数组形态；对象形态的 `required` 它不认识，
+// 于是名字解析不出来，永远等下去。
+export const inject = ['webServer']
 
 export function apply(ctx, config = {}) {
   // required 之后这里一定能拿到；拿不到说明约定被破坏，**该炸就炸**。
