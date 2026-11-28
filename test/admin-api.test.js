@@ -29,8 +29,10 @@ function make(overrides = {}) {
     bindBaseUrl: 'https://relay.test/passkey/bind',
     allowedServers: overrides.allowedServers ?? [],
     passkey: {
-      async beginRegistration() {
-        return { options: { challenge: 'CHAL', rp: { id: 'r' } }, userHandle: 'UH' }
+      async beginRegistration({ rpID }) {
+        // **把传入的 rpID 反映到 options 里** —— 否则测不到
+        // 「rp.id 从哪来」这件事，而那正是这条测试要抓的。
+        return { options: { challenge: 'CHAL', rp: { id: rpID } }, userHandle: 'UH' }
       },
       async finishRegistration() { return { ok: true, credentialId: 'n', publicKey: 'p' } },
       async finishLogin() { return { ok: true, credentialId: 'x' } },
@@ -331,4 +333,19 @@ test('没有 requestOrigin 时一律拒 —— 没有可比的基准', async () 
   api.saveServer('https://relay.test')
   const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
   assert.equal(result.code, 'RETURN_URL_NOT_ALLOWED')
+})
+
+test('rp.id 用中继域名的 hostname，不是面板的域名', async () => {
+  // 2026-11-28 实机踩到：面板在 harukax.lan，绑定页在 dsh.g41.moe，
+  // 而 options.rp.id 用了配置里的 harukax.lan —— 浏览器直接
+  // "not a registrable domain suffix"。
+  const { api } = make()
+  api.saveServer('https://dsh.g41.moe')
+  const result = await api.startBinding({
+    returnUrl: 'http://harukax.lan:8625/api/passkey/panel',
+    requestOrigin: 'http://harukax.lan:8625',
+  })
+  assert.equal(result.ok, true)
+  // **绑定页在那个域名下**，所以 rp.id 必须是它。
+  assert.equal(result.options.rp.id, 'dsh.g41.moe')
 })

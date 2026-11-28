@@ -105,11 +105,24 @@ export class BindApi {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
     }
     const isFirstBind = this.credentials.size === 0
+    // **先解析中继地址**：rpID 要从它取，而 options 又需要 rpID。
+    // 顺序反了的话 reference error —— 而那种错在测试里是一行 `Cannot access
+    // 'base' before initialization`，看着不像「顺序问题」。
+    const base = this.#resolveServer(serverUrl)
+    if (base === undefined) return { ok: false, code: 'SERVER_NOT_ALLOWED' }
     // **options 必须在这里生成**：challenge 要放进 fragment，而它由
     // PasskeyService 出。生成一次、用一次，不留在任何共享状态里。
+    // **rpID 就是中继域名的 hostname**（2026-11-28 修）。
+    //
+    // 绑定页跑在那个域名下，而浏览器要求 rp.id 必须是当前域或其后缀。
+    // 从配置里读是错的 —— 那份配置说的是「面板自己的域名」，
+    // 而绑定发生在**中继**的域名下。同一个值我们已经在跳转地址里用过，
+    // 就直接从它取。
+    const rpID = new URL(base).hostname
     const { options, userHandle } = await this.passkey.beginRegistration({
       hostId: this.hostId,
       displayName: label,
+      rpID,
     })
     const session = this.sessions.create({
       hostId: this.hostId,
@@ -120,6 +133,7 @@ export class BindApi {
     })
     // userHandle 要留着 —— complete 时校验用。
     session.userHandle = userHandle
+    session.rpID = rpID
     session.options = options
     // 拼给浏览器的那条地址 —— pendingId 与 returnUrl 都在查询串里。
     // ## 一切能藏的，都藏在 fragment 里（2026-11-28 定稿）
@@ -143,8 +157,6 @@ export class BindApi {
     // 校验在这里做，而不是交给浏览器：
     //   · 必须是 https（WebAuthn 要安全上下文）
     //   · 必须落在 `allowedServers` 里（默认空 = 只接受配置里那台）
-    const base = this.#resolveServer(serverUrl)
-    if (base === undefined) return { ok: false, code: 'SERVER_NOT_ALLOWED' }
     const redirectUrl = new URL(base)
     // **整份 options 进 fragment**（2026-11-28 她确认代价可接受）。
     //
@@ -270,6 +282,9 @@ export class BindApi {
     const verified = await this.passkey.finishRegistration({
       response: credential,
       userHandle: session.userHandle,
+      // **验证也要用同一个 rpID** —— 否则自己生成的那份 options
+      // 和自己验的那次对不上，而表现是「碰了钥匙但验证失败」。
+      expectedRPID: session.rpID,
     })
     if (!verified.ok) return { ok: false, code: verified.code ?? 'VERIFICATION_FAILED' }
 

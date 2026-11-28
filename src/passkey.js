@@ -87,7 +87,7 @@ export class PasskeyService {
   }
 
   /** ① 注册开始：给浏览器生成 PublicKeyCredentialCreationOptions。 */
-  async beginRegistration({ userName, displayName, hostId }) {
+  async beginRegistration({ userName, displayName, hostId, rpID }) {
     // **userHandle 自己生成**：它将成为 `account`，所以不能从邮箱推出来
     // （推导出来的话，同一个人换密钥就会变成两个账号）。
     const userHandle = randomBytes(16).toString('base64url')
@@ -107,7 +107,12 @@ export class PasskeyService {
     const accountName = hostId ?? userName ?? 'dsh-remote'
     const options = await generateRegistrationOptions({
       rpName: this.rpName,
-      rpID: this.rpID,
+      // **rpID 由调用方给**（2026-11-28 修）：
+      // 它必须等于**绑定页所在域名**，而那个域名是用户设的中继地址。
+      // 从前写死构造函数的 this.rpID，于是面板（harukax.lan）生成的 options
+      // 和中继页（dsh.g41.moe）对不上，浏览器直接
+      // "not a registrable domain suffix"。
+      rpID: rpID ?? this.rpID,
       userID: Buffer.from(userHandle, 'base64url'),
       userName: accountName,
       // **host name 进 displayName**：钥匙管理器里显示的就是它。
@@ -132,6 +137,8 @@ export class PasskeyService {
     this.challenges.set(options.challenge, {
       expiresAt: Date.now() + CHALLENGE_TTL_MS,
       kind: 'registration',
+      // **验证时要用同一个 rpID** —— 记在挑战记录里，而不是读构造函数。
+      rpID: rpID ?? this.rpID,
       userHandle,
       userName: accountName,
       displayName: displayName ?? accountName,
@@ -141,7 +148,7 @@ export class PasskeyService {
   }
 
   /** ② 注册完成：校验 attestation，存凭据。 */
-  async finishRegistration({ response, userHandle }) {
+  async finishRegistration({ response, userHandle, expectedRPID }) {
     const clientData = JSON.parse(Buffer.from(response.response.clientDataJSON, 'base64url').toString('utf8'))
     const consumed = this.#consumeChallenge(clientData.challenge, 'registration')
     if (!consumed.ok) return { ok: false, code: 'INVALID_CHALLENGE', detail: consumed.reason }
@@ -152,7 +159,7 @@ export class PasskeyService {
         response,
         expectedChallenge: clientData.challenge,
         expectedOrigin: this.origin,
-        expectedRPID: this.rpID,
+        expectedRPID: expectedRPID ?? this.rpID,
         requireUserVerification: false,
       })
     } catch (error) {
