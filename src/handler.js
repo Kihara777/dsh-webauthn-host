@@ -191,6 +191,11 @@ export async function handle(req, res, deps, options = {}) {
     return json(res, 404, { ok: false, code: 'NOT_IMPLEMENTED', path })
   } catch (error) {
     // **不把内部错误透给客户端**：那会泄漏实现细节。
+    //
+    // 但**必须记下来**（2026-11-28）：`INTERNAL` 挡在用户面前的只是一句话，
+    // 而真正的原因如果没有落进日志，排查就变成猜。上一轮我就在
+    // `VERIFICATION_FAILED` 和 `INTERNAL` 之间来回猜了三次。
+    console.error('[passkey] 请求处理失败:', error?.stack ?? error?.message ?? error)
     if (!res.writableEnded) json(res, 500, { ok: false, code: 'INTERNAL' })
     return undefined
   } finally {
