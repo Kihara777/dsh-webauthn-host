@@ -94,7 +94,7 @@ export async function handle(req, res, deps, options = {}) {
       if (method === 'POST' && path === '/bind/begin') {
         const body = await readBody(req)
         if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
-        const result = deps.bindApi.begin({ returnUrl: body.returnUrl, label: body.label })
+        const result = await deps.bindApi.begin({ returnUrl: body.returnUrl, label: body.label })
         return json(res, result.ok ? 200 : 400, result)
       }
       if (method === 'POST' && path === '/bind/complete') {
@@ -120,7 +120,7 @@ export async function handle(req, res, deps, options = {}) {
       const body = await readBody(req)
       if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
       if (path === '/bind') {
-        const result = deps.admin.startBinding({ returnUrl: body.returnUrl, label: body.label })
+        const result = await deps.admin.startBinding({ returnUrl: body.returnUrl, label: body.label })
         return json(res, result.ok ? 200 : 400, result)
       }
       const credentialId = body.credentialId

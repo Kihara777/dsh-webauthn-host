@@ -51,6 +51,11 @@ function makeDeps({ passkeyService } = {}) {
   const activeCredentials = new ActiveCredentials()
   const sessions = new BindingSessions()
   const passkey = passkeyService ?? {
+    // **beginRegistration 现在是必需的**：challenge 由它出、放进 fragment，
+    // 中继看不到。少了这个方法，begin 直接抛。
+    async beginRegistration({ hostId }) {
+      return { options: { challenge: 'CHAL', rp: { id: 'r' } }, userHandle: 'UH' }
+    },
     async finishLogin() { return { ok: true, credentialId: 'x', account: 'passkey:u' } },
     async finishRegistration() { return { ok: true, credentialId: 'new', publicKey: 'pk', counter: 0, userName: HOST_ID } },
   }

@@ -149,7 +149,7 @@ export class AdminApi {
   }
 
   /** 绑定入口 —— 把 returnUrl 白名单校验交给 BindApi。 */
-  startBinding({ returnUrl, label }) {
+  async startBinding({ returnUrl, label }) {
     if (this.bindApi === undefined) return { ok: false, code: 'BINDING_DISABLED' }
     return this.bindApi.begin({ returnUrl, label })
   }

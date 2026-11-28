@@ -47,7 +47,7 @@ export class BindingSessions {
    * @param {string} [options.label] 给用户看的设备名（比如「手机」）
    * @param {boolean} [options.requiresAuthorization] 是否还需要旧凭据授权
    */
-  create({ hostId, returnUrl, label, requiresAuthorization = true }) {
+  create({ hostId, returnUrl, label, challenge, requiresAuthorization = true }) {
     const id = crypto.randomUUID()
     const now = this.now()
     const session = {
@@ -55,6 +55,9 @@ export class BindingSessions {
       hostId,
       returnUrl,
       label,
+      // **challenge 由 PasskeyService 生成、host 自己存**。
+      // 中继永远看不到它 —— 它只出现在 redirectUrl 的 fragment 里。
+      challenge,
       createdAt: now,
       expiresAt: now + this.ttlMs,
       // **首次绑定没有旧凭据可授权**，所以由调用方决定初始状态。

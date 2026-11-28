@@ -77,27 +77,50 @@ export class BindApi {
    * 首次绑定（`credentials.size === 0`）没有旧凭据可授权，
    * 那时只能靠物理在场：能点这个按钮的人就是能碰这台机器的人。
    */
-  begin({ returnUrl, label }) {
+  async begin({ returnUrl, label }) {
     if (!isAllowedReturnUrl(returnUrl, this.returnUrlAllowlist)) {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
     }
     const isFirstBind = this.credentials.size === 0
+    // **options 必须在这里生成**：challenge 要放进 fragment，而它由
+    // PasskeyService 出。生成一次、用一次，不留在任何共享状态里。
+    const { options, userHandle } = await this.passkey.beginRegistration({
+      hostId: this.hostId,
+      displayName: label,
+    })
     const session = this.sessions.create({
       hostId: this.hostId,
       returnUrl,
       label,
+      challenge: options.challenge,
       requiresAuthorization: !isFirstBind,
     })
+    // userHandle 要留着 —— complete 时校验用。
+    session.userHandle = userHandle
+    session.options = options
     // 拼给浏览器的那条地址 —— pendingId 与 returnUrl 都在查询串里。
+    // ## 一切能藏的，都藏在 fragment 里（2026-11-28 定稿）
+    //
+    // `#` 之后的**不发给服务器** —— 这是浏览器的规矩，不是我们的实现。
+    // 所以中继收到的是 `GET /passkey/bind`，没有 query、没有 fragment：
+    // **它连 pendingId 都看不到。**
+    //
+    // 里面放三样：
+    //   p  pendingId        host 用来找回自己那次登记
+    //   c  challenge        host 生成、存本地；中继从没碰过
+    //   r  returnUrl        绑完之后浏览器直接跳回这里
     const redirectUrl = new URL(this.bindBaseUrl)
-    redirectUrl.searchParams.set('p', session.id)
-    redirectUrl.searchParams.set('r', returnUrl)
+    const hash = new URLSearchParams({ p: session.id, c: session.challenge, r: returnUrl })
+    redirectUrl.hash = hash.toString()
     return {
       ok: true,
       pendingId: session.id,
       state: session.state,
       expiresAt: session.expiresAt,
       redirectUrl: redirectUrl.href,
+      // **options 也要给浏览器**：它要拿这个去调 create()。
+      // 而它和 challenge 一样，只在浏览器与 host 之间流动。
+      options,
       // **首次绑定要告诉用户「为什么不用授权」** —— 否则界面上少一步会显得像漏了。
       authorizationRequired: !isFirstBind,
     }

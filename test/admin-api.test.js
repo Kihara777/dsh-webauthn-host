@@ -142,9 +142,9 @@ test('改名：空名字拒绝', () => {
   assert.equal(api.rename('a', 123).code, 'INVALID_NAME')
 })
 
-test('没有 bindApi 时，发起绑定被拒而不是崩', () => {
+test('没有 bindApi 时，发起绑定被拒而不是崩', async () => {
   const { api } = make()
-  const result = api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
+  const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
   assert.equal(result.ok, false)
   assert.equal(result.code, 'BINDING_DISABLED')
 })
