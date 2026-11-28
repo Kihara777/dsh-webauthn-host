@@ -96,16 +96,18 @@ test('回环：外部地址不算', () => {
 
 // ── 匿名入口 ───────────────────────────────────────────────────
 
-test('匿名入口：非回环一律 403，且不说差在哪', async () => {
+test('匿名入口：非回环也能发起绑定 —— 兜底改成了「待激活」', async () => {
   const deps = makeDeps()
+  deps.admin.saveServer('https://relay.test')
   const result = await run(deps, {
     method: 'POST', url: '/api/passkey-bind/bind/begin', body: { returnUrl: 'http://localhost/x' },
-    remoteAddress: '203.0.113.9',
+    // 手机上访问时就是局域网地址，不是回环。
+    remoteAddress: '192.168.31.5',
   }, { allowAnonymous: true })
-  assert.equal(result.status, 403)
-  assert.equal(result.body.code, 'FORBIDDEN')
-  // **不该出现「差在哪」的字段** —— 那等于确认这个入口存在。
-  assert.equal(result.body.hint, undefined)
+  // **2026-11-28 改**：原来在这里拒。现在物理在场的证明挪到了
+  // 「必须在 host 面板上点启用」—— 那更强，而且不挡手机。
+  assert.equal(result.status, 200)
+  assert.equal(result.body.ok, true)
 })
 
 test('匿名入口：回环可以发起绑定', async () => {

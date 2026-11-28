@@ -87,10 +87,20 @@ export async function handle(req, res, deps, options = {}) {
 
     // **匿名入口只做绑定，绝不放管理动作。**
     if (options.allowAnonymous === true) {
-      if (!isLoopback(req)) {
-        // 不告诉对方「差在哪」—— 那等于确认「这个入口存在且只差一个条件」。
-        return json(res, 403, { ok: false, code: 'FORBIDDEN' })
-      }
+      // ## 回环检查已经不做了（2026-11-28）
+      //
+      // 原来的理由：首次绑定没有旧凭据可授权，所以只让能打到回环的请求发起，
+      // 用「物理在场」当唯一可信来源。
+      //
+      // **那个理由在「先设中继再绑」之后不成立了：**
+      //
+      //     绑定结果必须经 passkey 验证（challenge 由 host 出、签名由 host 验）
+      //     绑上之后状态是「待激活」，**必须在 host 面板上点一次「启用」**
+      //
+      // 物理在场的证明已经从「请求来自回环」变成了「能在这台机器上点启用」——
+      // 后者是**更强**的那个。而回环检查让手机根本没法发起绑定。
+      //
+      // 冒名绑定的代价因此只剩：多出一条「待激活」的废记录，等人删掉。
       if (method === 'POST' && path === '/bind/begin') {
         const body = await readBody(req)
         if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
