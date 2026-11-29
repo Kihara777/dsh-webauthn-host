@@ -72,7 +72,7 @@ export function apply(ctx, config = {}) {
     bindBaseUrl: config.bindBaseUrl ?? 'https://dsh.g41.moe/passkey/bind',
     returnUrlAllowlist: config.returnUrlAllowlist ?? [],
   })
-  const admin = new AdminApi({ credentials, activeCredentials, bindApi, hostId })
+  const admin = new AdminApi({ credentials, activeCredentials, bindApi, passkey, hostId })
 
   const deps = { passkey, credentials, activeCredentials, sessions, bindApi, admin, hostId }
 

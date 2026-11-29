@@ -22,23 +22,29 @@ function make(overrides = {}) {
   const credentials = new HostCredentialStore(join(dir, 'creds.json'))
   const activeCredentials = new ActiveCredentials()
   // 真的 BindApi —— 服务器地址校验住在它里面，传 undefined 测到的只是「没启用」。
+  const fakePasskey = {
+    async beginRegistration({ rpID }) {
+      // **把传入的 rpID 反映到 options 里** —— 否则测不到
+      // 「rp.id 从哪来」这件事，而那正是这条测试要抓的。
+      return { options: { challenge: 'CHAL', rp: { id: rpID } }, userHandle: 'UH' }
+    },
+    async finishRegistration() { return { ok: true, credentialId: 'n', publicKey: 'p' } },
+    async beginLogin() {
+      // 登录 options：挑战 + 空的 allowCredentials（可发现凭据）。
+      return { options: { challenge: 'LOGIN-CHAL', rpId: 'relay.test', allowCredentials: [], userVerification: 'preferred' } }
+    },
+    async finishLogin() { return { ok: true, credentialId: 'x' } },
+  }
   const bindApi = new BindApi({
     sessions: new BindingSessions(),
     credentials,
     hostId: HOST_ID,
     bindBaseUrl: 'https://relay.test/passkey/bind',
     allowedServers: overrides.allowedServers ?? [],
-    passkey: {
-      async beginRegistration({ rpID }) {
-        // **把传入的 rpID 反映到 options 里** —— 否则测不到
-        // 「rp.id 从哪来」这件事，而那正是这条测试要抓的。
-        return { options: { challenge: 'CHAL', rp: { id: rpID } }, userHandle: 'UH' }
-      },
-      async finishRegistration() { return { ok: true, credentialId: 'n', publicKey: 'p' } },
-      async finishLogin() { return { ok: true, credentialId: 'x' } },
-    },
+    passkey: fakePasskey,
   })
-  const api = new AdminApi({ credentials, activeCredentials, hostId: HOST_ID, bindApi, fetchImpl: overrides.fetchImpl })
+  // **passkey 也传进去**：连接中继要 host 自己验 assertion。
+  const api = new AdminApi({ credentials, activeCredentials, hostId: HOST_ID, bindApi, passkey: fakePasskey, fetchImpl: overrides.fetchImpl })
   return { api, credentials, activeCredentials }
 }
 
@@ -445,4 +451,50 @@ test('登记成功 → 设备 token 存进凭据库', async () => {
   assert.equal(result.ok, true)
   // **存进去才是真的完成** —— dialer 从凭据库读，于是自动开始拨号。
   assert.equal(credentials.getDeviceToken(), 'dev-token')
+})
+
+// ── 连接中继：begin / complete ─────────────────────────────────
+
+test('beginConnect：options 进 fragment，且是 m=get 模式', async () => {
+  const { api, credentials } = make()
+  credentials.setServer({ origin: 'https://relay.test' })
+  const result = await api.beginConnect({
+    returnUrl: 'http://localhost:8625/api/passkey/panel',
+    requestOrigin: 'http://localhost:8625',
+  })
+  assert.equal(result.ok, true)
+  // **指向那张纯静态页**，而不是 /auth/passkey/start（那页要过中继）。
+  assert.match(result.url, /\/passkey\/bind#/)
+  assert.match(result.url, /m=get/)
+  assert.match(result.url, /o=/)
+  // **pendingId 在 fragment 里** —— 中继看不到它。
+  assert.match(result.url, /p=/)
+})
+
+test('末设置中继 → beginConnect 拒绝', async () => {
+  const { api } = make()
+  const result = await api.beginConnect({
+    returnUrl: 'http://localhost:8625/api/passkey/panel',
+    requestOrigin: 'http://localhost:8625',
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'SERVER_NOT_SET')
+})
+
+test('跨源的 returnUrl 被拒 —— 别把 assertion 送到别处', async () => {
+  const { api, credentials } = make()
+  credentials.setServer({ origin: 'https://relay.test' })
+  const result = await api.beginConnect({
+    returnUrl: 'https://evil.test/steal',
+    requestOrigin: 'http://localhost:8625',
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'RETURN_URL_NOT_ALLOWED')
+})
+
+test('completeConnect：不认识的 pendingId 直接拒', async () => {
+  const { api } = make()
+  const result = await api.completeConnect({ pendingId: 'nope', credential: {} })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'UNKNOWN_PENDING')
 })

@@ -170,6 +170,25 @@ export async function handle(req, res, deps, options = {}) {
     //
     // **账号 token 只在这一次请求里用**，不存 —— 它代表的是「人」，
     // 而 host 需要长期持有的是「机器」的身份（设备 token）。
+    if (method === 'POST' && path === '/connect/begin') {
+      const body = await readBody(req)
+      if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
+      const result = await deps.admin.beginConnect({
+        returnUrl: body.returnUrl,
+        requestOrigin: requestOriginOf(req),
+      })
+      return json(res, result.ok ? 200 : 400, result)
+    }
+    if (method === 'POST' && path === '/connect/complete') {
+      const body = await readBody(req)
+      if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
+      const result = await deps.admin.completeConnect({
+        pendingId: body.pendingId,
+        credential: body.credential,
+        identityKey: body.identityKey,
+      })
+      return json(res, result.ok ? 200 : 400, result)
+    }
     if (method === 'POST' && path === '/connect/grant') {
       const body = await readBody(req)
       if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
@@ -356,6 +375,11 @@ async function refresh() {
 // 设置分两步：输入 → 探测（服务在不在）→ 通过才保存。
 // 保存下来的地址常驻在页面上，旁边一个「修改」。
 
+function fromB64url(s) {
+  var t = s.split('-').join('+').split('_').join('/')
+  return Uint8Array.from(atob(t), function (c) { return c.charCodeAt(0) })
+}
+
 var serverBlock = document.getElementById('serverBlock')
 var bindBlock = document.getElementById('bindBlock')
 
@@ -416,11 +440,18 @@ function renderConnect(status) {
   } else {
     var btn = document.createElement('button')
     btn.textContent = '连接中继'
-    btn.onclick = function () {
-      // **把「回来去哪」带上**：中继登录完成后按它跳回。
-      var back = location.origin + '/api/passkey/panel'
-      var server = serverOriginCache || ''
-      location.href = server.replace(/\/$/, '') + '/api/v1/auth/passkey/start?return=' + encodeURIComponent(back)
+    btn.onclick = async function () {
+      btn.disabled = true
+      try {
+        // **options 由 host 出，页面只是搬运** —— 中继看不到任何数据。
+        var result = await api('POST', 'connect/begin', {
+          returnUrl: location.origin + '/api/passkey/panel',
+        })
+        location.href = result.url
+      } catch (e) {
+        log('✘ ' + e.message, 'bad')
+        btn.disabled = false
+      }
     }
     p.appendChild(btn)
     p.appendChild(document.createTextNode(' 登记这台机器，之后隧道自动建立'))
@@ -431,14 +462,17 @@ function renderConnect(status) {
 /** 处理从浏览器跳回时带来的 '#token='。 */
 async function handleConnectReturn() {
   var hash = location.hash
-  if (hash.indexOf('#relay_token=') !== 0) return false
-  var token = decodeURIComponent(hash.slice('#relay_token='.length))
-  // **清掉 fragment**，免得刷新时重放一个已经用过的 token。
+  if (hash.indexOf('#asm=') !== 0) return false
+  var params = new URLSearchParams(hash.slice(1))
+  var encoded = params.get('asm')
+  var pendingId = params.get('p')
+  // **清掉 fragment**，免得刷新时重放一次已经用过的 assertion。
   history.replaceState(null, '', location.pathname)
+  if (!encoded || !pendingId) { log('✘ 回调参数不全', 'bad'); return true }
   try {
-    var grant = await api('POST', 'connect/grant', { relayToken: token })
-    log('✔ 已确认这台机器的身份', 'ok')
-    var done = await api('POST', 'connect/register', { relayToken: token, hostId: grant.hostId })
+    // assertion 从 fragment 解出来 —— 它从没经过中继的网络栈。
+    var credential = JSON.parse(new TextDecoder().decode(fromB64url(encoded)))
+    var done = await api('POST', 'connect/complete', { pendingId: pendingId, credential: credential })
     log('✔ 已登记到中继，设备 token 已保存', 'ok')
     renderConnect('done')
   } catch (e) {

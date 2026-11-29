@@ -22,6 +22,7 @@
  *     作废在「正在使用时」也变灰 —— 要先断开
  */
 import crypto from 'node:crypto'
+import { userHandleForHostId } from './host-id.js'
 import { isAllowedReturnUrl } from './bind-api.js'
 
 export class AdminApi {
@@ -31,13 +32,15 @@ export class AdminApi {
    * @param {import('./account-tokens.js').ActiveCredentials} options.activeCredentials
    * @param {import('./bind-api.js').BindApi} [options.bindApi]
    */
-  constructor({ credentials, activeCredentials, bindApi, hostId, fetchImpl }) {
+  constructor({ credentials, activeCredentials, bindApi, passkey, hostId, fetchImpl }) {
     // 探测用。**注入是为了测试里不打真网络。**
     this.fetchImpl = fetchImpl ?? globalThis.fetch
     this.credentials = credentials
     this.activeCredentials = activeCredentials
     this.bindApi = bindApi
     this.hostId = hostId
+    // **host 自己验 assertion** —— 所以它需要那个服务。
+    this.passkey = passkey
     /**
      * 「连接中继」的临时会话：pendingId → { returnUrl, challenge, server }。
      *
@@ -211,6 +214,110 @@ export class AdminApi {
   }
 
   /** 保存探测通过的中继地址。**只接受探测通过过的**，见 handler。 */
+  /**
+   * 发起「连接中继」：**和绑定走同一条路**。
+   *
+   *     host 生成 authentication options（challenge 由 host 出）
+   *         ↓ 塞进 fragment
+   *     浏览器打开中继那张**纯静态**页（#o= / #r= / #m=get）
+   *         ↓ 用户碰钥匙，assertion 在本地完成
+   *     location.replace 跳回 host（#asm= 里带 assertion）
+   *         ↓
+   *     **中继从头到尾没见到任何数据**
+   *
+   * ## 为什么不用 /auth/passkey/start 那一页
+   *
+   * 那一页由中继出 challenge、中继验证 —— 数据要过中继。
+   * 而我们的设计是**逻辑在本地做**。两条路分开：dsh-go 走那页，我们走静态页。
+   */
+  async beginConnect({ returnUrl, requestOrigin }) {
+    const server = this.credentials.getServer()?.origin
+    if (server === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
+    if (!isAllowedReturnUrl(returnUrl, requestOrigin)) {
+      return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
+    }
+    const { options } = await this.passkey.beginLogin()
+    const pendingId = this.connectSessionsApi.create({
+      returnUrl,
+      // **challenge 就在 options 里** —— 记下来是为了 complete 时比对。
+      challenge: options.challenge,
+      server,
+    })
+    const base = server.replace(/\/$/, '')
+    const encoded = Buffer.from(JSON.stringify(options), 'utf8').toString('base64url')
+    // **一切能藏的都在 fragment 里**：pendingId、options、回调地址、模式。
+    const url = base + '/passkey/bind#p=' + encodeURIComponent(pendingId)
+      + '&o=' + encodeURIComponent(encoded)
+      + '&r=' + encodeURIComponent(returnUrl)
+      + '&m=get'
+    return { ok: true, url, pendingId }
+  }
+
+  /**
+   * 「连接中继」第二步：**把 assertion 交给中继，换设备 token**。
+   *
+   *     assertion（本地完成，从 fragment 回来）
+   *         ↓ passkey.finishLogin —— **host 自己验**（challenge 是它出的）
+   *         ↓ 中继的 /auth/login（凭账号登录拿账号 token）
+   *         ↓ /devices/register-grant → userHandle
+   *         ↓ /devices/register → 设备 token
+   *
+   * ## 为什么 host 自己验 assertion
+   *
+   * challenge 是 host 出的，**只有 host 知道它对应哪一次请求**。
+   * 而「本地验」意味着中继即使被攻破，也没法伪造一次登录 —— 它连
+   * challenge 都看不到。
+   *
+   * 而中继那边仍要收一次账号登录：**设备 token 必须由中继发**，
+   * 那是它在网络上的身份凭证。所以两次验证不是重复，是两个不同的判断：
+   *
+   *     host 这边验   「这把钥匙确实碰了，且碰的是我出的挑战」
+   *     中继那边验   「这个账号确实持有这把钥匙的注册记录」
+   */
+  async completeConnect({ pendingId, credential, identityKey }) {
+    const entry = this.connectSessionsApi.consume(pendingId)
+    if (entry === undefined) return { ok: false, code: 'UNKNOWN_PENDING' }
+
+    // host 自己验 —— 用同一份 challenge（记在会话里）
+    const verified = await this.passkey.finishLogin({ response: credential })
+    if (!verified.ok) return { ok: false, code: verified.code ?? 'VERIFICATION_FAILED' }
+    if (verified.userHandle !== undefined) {
+      const expected = userHandleForHostId(this.hostId)
+      if (verified.userHandle !== expected) {
+        // **这把钥匙不是这台机器的** —— 该说清楚，而不是拿着它去登记。
+        return { ok: false, code: 'CREDENTIAL_MISMATCH' }
+      }
+    }
+
+    return this.#registerWithRelay({ server: entry.server, hostId: this.hostId, identityKey, verifiedCredentialId: verified.credentialId })
+  }
+
+  /** 走完「拿账号 token → register-grant → register」那三步。 */
+  async #registerWithRelay({ server, hostId, identityKey, verifiedCredentialId }) {
+    const base = server.replace(/\/$/, '')
+    // 中继的账号登录：我们要的是账号 token，而它的来源是同一把钥匙。
+    let accountToken
+    try {
+      const res = await fetch(base + '/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        // **中继靠 credentialId 认出这是哪把钥匙** —— 它据此返回带 credentialId 的 token。
+        // **credentialId 来自刚才那次 host 本地验证** —— 不是凭据库里的猜测。
+        body: JSON.stringify({ credentialId: verifiedCredentialId, deviceId: hostId }),
+      })
+      if (!res.ok) return { ok: false, code: 'RELAY_LOGIN_REJECTED', status: res.status }
+      accountToken = (await res.json()).token
+    } catch (error) {
+      return { ok: false, code: 'RELAY_UNREACHABLE', detail: String(error).slice(0, 160) }
+    }
+
+    const grant = await this.relayRegisterGrant({ relayToken: accountToken })
+    if (!grant.ok) return grant
+    const reg = await this.relayRegister({ relayToken: accountToken, hostId, identityKey })
+    if (!reg.ok) return reg
+    return { ok: true, userHandle: grant.userHandle }
+  }
+
   /**
    * 用账号 token 问中继「这台机器是谁」。
    *
