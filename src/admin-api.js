@@ -21,6 +21,7 @@
  *     转发模式下，**非当前设备的作废变灰**
  *     作废在「正在使用时」也变灰 —— 要先断开
  */
+import crypto from 'node:crypto'
 import { isAllowedReturnUrl } from './bind-api.js'
 
 export class AdminApi {
@@ -37,6 +38,33 @@ export class AdminApi {
     this.activeCredentials = activeCredentials
     this.bindApi = bindApi
     this.hostId = hostId
+    /**
+     * 「连接中继」的临时会话：pendingId → { returnUrl, challenge, server }。
+     *
+     * **内存，TTL 5 分钟** —— 它只该活到用户碰完钥匙。
+     * 与绑定那条路用的是同一个形状（BindingSessions），只是不需要
+     * 「待激活」那一套（这里不产出凭据）。
+     */
+    this.connectSessions = new Map()
+    this.connectSessionTtlMs = 5 * 60 * 1000
+    this.connectSessionsApi = {
+      create: ({ returnUrl, challenge, server }) => {
+        const pendingId = crypto.randomBytes(16).toString('base64url')
+        this.connectSessions.set(pendingId, { returnUrl, challenge, server, expiresAt: Date.now() + this.connectSessionTtlMs })
+        // 顺手清过期 —— 这个表只会有一两条，清起来是常数代价。
+        for (const [id, v] of this.connectSessions) {
+          if (v.expiresAt <= Date.now()) this.connectSessions.delete(id)
+        }
+        return pendingId
+      },
+      consume: (pendingId) => {
+        const entry = this.connectSessions.get(pendingId)
+        if (entry === undefined) return undefined
+        this.connectSessions.delete(pendingId)
+        if (entry.expiresAt <= Date.now()) return undefined
+        return entry
+      },
+    }
   }
 
   /**
