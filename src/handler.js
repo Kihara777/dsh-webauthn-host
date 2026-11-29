@@ -161,6 +161,28 @@ export async function handle(req, res, deps, options = {}) {
       if (!probe.ok) return json(res, 400, probe)
       return json(res, 200, deps.admin.saveServer(probe.server))
     }
+    // ── 连接中继：把**这台机器**登记上去 ────────────────────────
+    //
+    // 两步分开，因为中继那边也是两步：
+    //
+    //     connect/grant     用账号 token 换「这台机器是谁」
+    //     connect/register  用那个结果去登记，换设备 token
+    //
+    // **账号 token 只在这一次请求里用**，不存 —— 它代表的是「人」，
+    // 而 host 需要长期持有的是「机器」的身份（设备 token）。
+    if (method === 'POST' && path === '/connect/grant') {
+      const body = await readBody(req)
+      if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
+      const result = await deps.admin.relayRegisterGrant({ relayToken: body.relayToken })
+      return json(res, result.ok ? 200 : 400, result)
+    }
+    if (method === 'POST' && path === '/connect/register') {
+      const body = await readBody(req)
+      if (body === null) return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
+      const result = await deps.admin.relayRegister({ relayToken: body.relayToken, hostId: body.hostId })
+      return json(res, result.ok ? 200 : 400, result)
+    }
+
     if (method === 'GET' && path === '/devices') {
       return json(res, 200, { ok: true, devices: deps.admin.list() })
     }
@@ -236,6 +258,7 @@ export function renderPanel({ hostId }) {
     + '<h1>设备与凭据</h1>\n'
     + '<p class="sub"><code>' + esc(hostId) + '</code></p>\n'
     + '<div id="serverBlock"></div>\n'
+    + '<div id="connectBlock"></div>\n'
     + '<div id="bindBlock" hidden><p><button id="bind">绑定一把新的安全密钥</button></p></div>\n'
     + '<ul id="list"></ul>\n'
     + '<pre id="out">就绪。</pre>\n'
@@ -355,10 +378,73 @@ function renderServer(current) {
     row.appendChild(edit)
     serverBlock.appendChild(row)
     bindBlock.hidden = false
+    renderConnect()
   } else {
     renderServerForm('')
     bindBlock.hidden = true
   }
+}
+
+/**
+ * 「连接中继」—— 把**这台机器**登记到中继上，换一个设备 token。
+ *
+ * ## 为什么要走一趟浏览器跳转
+ *
+ * 登记要证明「你是这台机器的持有者」，而那件事的证据是**你的钥匙**。
+ * 而钥匙只能由浏览器调起来 —— host 自己没法替用户碰一下。
+ *
+ *     点「连接中继」
+ *         ↓ 跳到中继的 passkey 登录页
+ *         ↓ 用户碰钥匙
+ *         ↓ 中继带着账号 token 跳回来
+ *         ↓ 这里用那个 token 调 /devices/register-grant
+ *         ↓ 再调 /devices/register 换设备 token
+ *
+ * ## 为什么 token 走 fragment
+ *
+ * （fragment 不会发给服务器，所以 token 不会进访问日志与 Referer。）
+ * 中继的访问日志里，也不会落进 Referer。
+ */
+var connectBlock = document.getElementById('connectBlock')
+
+function renderConnect(status) {
+  connectBlock.innerHTML = ''
+  var p = document.createElement('p')
+  if (status === 'done') {
+    p.textContent = '✔ 这台机器已登记到中继，隧道会自动建立。'
+    p.style.color = '#8c8'
+  } else {
+    var btn = document.createElement('button')
+    btn.textContent = '连接中继'
+    btn.onclick = function () {
+      // **把「回来去哪」带上**：中继登录完成后按它跳回。
+      var back = location.origin + '/api/passkey/panel'
+      var server = serverOriginCache || ''
+      location.href = server.replace(/\/$/, '') + '/api/v1/auth/passkey/start?return=' + encodeURIComponent(back)
+    }
+    p.appendChild(btn)
+    p.appendChild(document.createTextNode(' 登记这台机器，之后隧道自动建立'))
+  }
+  connectBlock.appendChild(p)
+}
+
+/** 处理从浏览器跳回时带来的 '#token='。 */
+async function handleConnectReturn() {
+  var hash = location.hash
+  if (hash.indexOf('#relay_token=') !== 0) return false
+  var token = decodeURIComponent(hash.slice('#relay_token='.length))
+  // **清掉 fragment**，免得刷新时重放一个已经用过的 token。
+  history.replaceState(null, '', location.pathname)
+  try {
+    var grant = await api('POST', 'connect/grant', { relayToken: token })
+    log('✔ 已确认这台机器的身份', 'ok')
+    var done = await api('POST', 'connect/register', { relayToken: token, hostId: grant.hostId })
+    log('✔ 已登记到中继，设备 token 已保存', 'ok')
+    renderConnect('done')
+  } catch (e) {
+    log('✘ ' + e.message, 'bad')
+  }
+  return true
 }
 
 function renderServerForm(prefill) {

@@ -410,3 +410,39 @@ test('finishRegistration 的输出不引用 begin 作用域的变量', () => {
     .join('\n')
   assert.ok(!code.includes('accountName'), 'finishRegistration 里还在用 accountName')
 })
+
+// ── 连接中继 ───────────────────────────────────────────────────
+
+test('没有记住中继地址 → SERVER_NOT_SET', async () => {
+  const { api } = make()
+  const result = await api.relayRegisterGrant({ relayToken: 'tok' })
+  // **插件不替用户假定任何一台中继**。
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'SERVER_NOT_SET')
+})
+
+test('中继的 403 原样带回来 —— 「密码登录说不清哪台机器」', async () => {
+  const { api, credentials } = make()
+  credentials.setServer({ origin: 'https://relay.test' })
+  globalThis.fetch = async () => ({
+    ok: false, status: 403,
+    async text() { return JSON.stringify({ error: { code: 'CREDENTIAL_REQUIRED' } }) },
+  })
+  const result = await api.relayRegisterGrant({ relayToken: 'tok' })
+  // **错误码要能一路传到底**：403 与 404 的处置完全不同。
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'CREDENTIAL_REQUIRED')
+})
+
+test('登记成功 → 设备 token 存进凭据库', async () => {
+  const { api, credentials } = make()
+  credentials.setServer({ origin: 'https://relay.test' })
+  globalThis.fetch = async () => ({
+    ok: true, status: 200,
+    async text() { return JSON.stringify({ accessToken: 'dev-token', refreshToken: 'r' }) },
+  })
+  const result = await api.relayRegister({ relayToken: 'tok', hostId: 'h1', identityKey: 'K'.repeat(43) })
+  assert.equal(result.ok, true)
+  // **存进去才是真的完成** —— dialer 从凭据库读，于是自动开始拨号。
+  assert.equal(credentials.getDeviceToken(), 'dev-token')
+})

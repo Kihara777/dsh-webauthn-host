@@ -183,6 +183,76 @@ export class AdminApi {
   }
 
   /** 保存探测通过的中继地址。**只接受探测通过过的**，见 handler。 */
+  /**
+   * 用账号 token 问中继「这台机器是谁」。
+   *
+   * 中继那边会拿 token 里的 credentialId 去查 userHandle ——
+   * 也就是**用哪把钥匙登录的，就登记哪台机器**。
+   */
+  async relayRegisterGrant({ relayToken }) {
+    // **中继地址来自凭据库**（用户在面板上填的那份）。
+    const server = this.credentials.getServer()?.origin
+    if (server === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
+    if (typeof relayToken !== 'string' || relayToken === '') {
+      return { ok: false, code: 'INVALID_MESSAGE' }
+    }
+    try {
+      const res = await fetch(server.replace(/\/$/, '') + '/api/v1/devices/register-grant', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${relayToken}` },
+      })
+      const text = await res.text()
+      if (!res.ok) {
+        // **把中继的错误码带回去**：403 是「密码登录说不清哪台机器」，
+        // 404 是「这把钥匙没有对应的 host」，两种处置不同。
+        let code = 'RELAY_REJECTED'
+        try { code = JSON.parse(text).error.code ?? code } catch { /* 不是 JSON 就用默认 */ }
+        return { ok: false, code, status: res.status }
+      }
+      return { ok: true, ...JSON.parse(text) }
+    } catch (error) {
+      return { ok: false, code: 'RELAY_UNREACHABLE', detail: String(error).slice(0, 160) }
+    }
+  }
+
+  /**
+   * 登记这台机器，拿设备 token。
+   *
+   * **identityKey 由 host 自己出** —— 中继不该替它决定这台机器的密码学身份。
+   */
+  async relayRegister({ relayToken, hostId, identityKey }) {
+    const server = this.credentials.getServer()?.origin
+    if (server === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
+    try {
+      const res = await fetch(server.replace(/\/$/, '') + '/api/v1/devices/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${relayToken}` },
+        body: JSON.stringify({
+          v: 1,
+          device: {
+            deviceId: hostId || this.hostId,
+            name: this.hostName ?? hostId ?? this.hostId,
+            role: 'host',
+            platform: process.platform,
+            identityKey,
+          },
+        }),
+      })
+      const text = await res.text()
+      if (!res.ok) {
+        let code = 'RELAY_REJECTED'
+        try { code = JSON.parse(text).error.code ?? code } catch { /* 默认 */ }
+        return { ok: false, code, status: res.status }
+      }
+      const tokens = JSON.parse(text)
+      // **设备 token 存进凭据库** —— dialer 从那里读，于是自动开始拨号。
+      this.credentials.setDeviceToken(tokens.accessToken)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, code: 'RELAY_UNREACHABLE', detail: String(error).slice(0, 160) }
+    }
+  }
+
   saveServer(server) {
     this.credentials.setServer({ origin: server })
     return { ok: true, server }
