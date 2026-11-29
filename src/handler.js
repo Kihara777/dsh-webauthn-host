@@ -219,7 +219,7 @@ export async function handle(req, res, deps, options = {}) {
       if (typeof credentialId !== 'string') return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
       const result = path === '/revoke' ? deps.admin.revoke(credentialId)
         : path === '/disconnect' ? deps.admin.disconnect(credentialId)
-          : path === '/activate' ? deps.admin.activate(credentialId)
+          : path === '/activate' ? await deps.admin.activate(credentialId)
             : deps.admin.rename(credentialId, body.name)
       // **409 而不是 500**：状态不允许不是服务器出错。
       return json(res, result.ok ? 200 : 409, result)

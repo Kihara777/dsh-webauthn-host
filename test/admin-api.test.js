@@ -498,3 +498,36 @@ test('completeConnect：不认识的 pendingId 直接拒', async () => {
   assert.equal(result.ok, false)
   assert.equal(result.code, 'UNKNOWN_PENDING')
 })
+
+// ── 启用：先中继登录，成功才本地激活 ──────────────────────────
+
+test('中继登录失败 → **本地状态一个字不改**', async () => {
+  const { api, credentials } = make()
+  const id = credentials.put({ credentialId: 'c1', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
+  // 它还是 pending
+  assert.equal(credentials.get('c1').status, 'pending')
+
+  const result = await api.activate('c1', { relayLogin: async () => ({ ok: false, code: 'RELAY_DOWN' }) })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'RELAY_DOWN')
+  // **保持 pending**：否则会出现「看起来启用了但连不上」，
+  // 而那时用户看到一个 active 的设备却怎么都连不上。
+  assert.equal(credentials.get('c1').status, 'pending')
+  void id
+})
+
+test('中继登录成功才激活', async () => {
+  const { api, credentials } = make()
+  credentials.put({ credentialId: 'c1', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
+  const result = await api.activate('c1', { relayLogin: async () => ({ ok: true }) })
+  assert.equal(result.ok, true)
+  assert.equal(credentials.get('c1').status, 'active')
+})
+
+test('不传 relayLogin → 跳过中继（离线与测试场景）', async () => {
+  const { api, credentials } = make()
+  credentials.put({ credentialId: 'c1', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
+  const result = await api.activate('c1')
+  assert.equal(result.ok, true)
+  assert.equal(result.relay.skipped, true)
+})

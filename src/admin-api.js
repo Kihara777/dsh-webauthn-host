@@ -173,12 +173,31 @@ export class AdminApi {
    * 但挡不住「有人在正确时间点抢先完成」—— 而这一步挡得住，
    * 因为它要求有人在**这台机器上**点一下。
    */
-  activate(credentialId) {
+  async activate(credentialId, { relayLogin } = {}) {
     const entry = this.credentials.get(credentialId)
     if (entry === undefined) return { ok: false, code: 'UNKNOWN_CREDENTIAL' }
+
+    // ## 顺序：**先中继登录，成功才本地激活**（2026-11-30）
+    //
+    // 反过来的话会出现「看起来启用了但连不上」——
+    // 而那时用户看到的是一个 active 的设备，却怎么都连不上，
+    // 原因离他很远（中继那边根本没登录）。
+    //
+    // `relayLogin` 由调用方注入：它要做的是「用这把钥匙登录中继」，
+    // 而那需要一次真实的 WebAuthn —— 不属于这一层。
+    // **不给就等于跳过中继**（测试与离线场景）。
+    let relay = { ok: true, skipped: true }
+    if (relayLogin !== undefined) {
+      relay = await relayLogin(entry)
+      if (!relay.ok) {
+        // **本地状态一个字不改** —— 保持 pending，让用户重试。
+        return { ok: false, code: relay.code ?? 'RELAY_LOGIN_FAILED' }
+      }
+    }
+
     const result = this.credentials.activate(credentialId)
     if (!result.ok) return result
-    return { ok: true, credentialId, status: 'active' }
+    return { ok: true, credentialId, status: 'active', relay }
   }
 
   /** 当前记住的中继（可能是 null —— 那表示还没设过）。 */
