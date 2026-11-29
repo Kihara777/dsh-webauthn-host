@@ -28,6 +28,7 @@ import { BindApi } from './src/bind-api.js'
 import { AdminApi } from './src/admin-api.js'
 import { PasskeyService } from './src/passkey.js'
 import { handle, whenFinished } from './src/handler.js'
+import { HostDialer } from './src/dialer.js'
 
 export const name = 'passkey'
 
@@ -107,11 +108,40 @@ export function apply(ctx, config = {}) {
     handler: (req, res) => handle(req, res, deps, { allowAnonymous: true }),
   })
 
+  // ── 自拨号：把 Web UI 经由中继露出去 ──────────────────────────
+  //
+  // **凭据不全就安静地不拨**（那只是「还没绑定」，不是错误）。
+  // 中继地址与设备 token 都从凭据库里读 —— 也就是面板上填的那份。
+  //
+  // 而 `targetUrl` 是**本地 dsh**：拨号之后浏览器的请求会落到它上面。
+  const dialer = new HostDialer({
+    readCredentials: () => {
+      const server = credentials.getServer()
+      const device = credentials.getDeviceToken?.()
+      if (server === undefined || server === null) return undefined
+      if (typeof device !== 'string' || device === '') return undefined
+      // setServer 存的是对象（带 savedAt）；中继地址在里面叫 url。
+      const serverUrl = typeof server === 'string' ? server : server.url
+      if (typeof serverUrl !== 'string' || serverUrl === '') return undefined
+      return { hostId, serverUrl, deviceToken: device }
+    },
+    // 拨号之后请求转到本地 dsh。`origin` 就是它的地址（rpID 校验用的那个）。
+    targetUrl: config.localDshUrl ?? origin,
+    log: (message, detail) => console.error(`[passkey] ${message}`, detail ?? ''),
+    loadConnection: () => import('./vendor/hostc/dist/index.js'),
+  })
+  if (config.dial !== false) {
+    // **不 await**：拨号是长期任务，插件加载不该等它。
+    void dialer.start()
+  }
+
   ctx.effect?.(() => () => {
     disposePanel?.()
     disposeAdmin?.()
     disposeBind?.()
     // 把还开着的响应收干净 —— 卸载时挂着一条连接会让 dsh 关不掉。
     whenFinished()
+    // 隧道也要收 —— 否则 dsh 重启时会留下一条幽灵连接。
+    void dialer.stop()
   })
 }

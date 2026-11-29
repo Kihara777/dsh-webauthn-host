@@ -31,7 +31,17 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-const EMPTY = { version: 1, credentials: {}, server: null }
+const EMPTY = { version: 1, credentials: {}, server: null, deviceToken: null }
+
+/**
+ * ## 为什么设备 token 单独存
+ *
+ * 它证明「这台机器」的身份（拨号、申请隧道都用它），
+ * 与「哪把钥匙能登录」是两件事 —— 后者在 `credentials` 里。
+ *
+ * 一份凭据被 revoke 之后，设备 token 仍然有效：那台机器还是那台机器，
+ * 只是那把钥匙不能再登了。
+ */
 
 export class HostCredentialStore {
   /**
@@ -123,6 +133,17 @@ export class HostCredentialStore {
     this.data.server = server === null ? null : { ...server, savedAt: Date.now() }
     this.#save()
     return this.data.server
+  }
+
+  /** 设备 token —— 拨号时用它申请隧道。 */
+  getDeviceToken() {
+    return this.data.deviceToken ?? undefined
+  }
+
+  setDeviceToken(token) {
+    this.data.deviceToken = token ?? null
+    this.#save()
+    return this.data.deviceToken
   }
 
   getServer() {

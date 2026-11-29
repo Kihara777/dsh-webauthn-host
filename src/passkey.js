@@ -285,7 +285,10 @@ export class PasskeyService {
     }
     stored.counter = newCounter
 
-    return { ok: true, account: `passkey:${stored.userHandle}`, credentialId }
+    // **userHandle 要交出去**（2026-11-29）：中继靠它反推「用户选的是哪台 host」。
+    // 那是「一次验证同时完成身份与寻址」的落地点 —— 而在此之前调用方只能
+    // 拿到 account 字符串，从里面再切一次，容易切错。
+    return { ok: true, account: `passkey:${stored.userHandle}`, credentialId, userHandle: stored.userHandle }
   }
 
   /** 已注册凭据数 —— 供 UI 判断「要不要显示注册按钮」。 */

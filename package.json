@@ -47,5 +47,9 @@
     "locale/*.json",
     "docs",
     "icon.svg"
-  ]
+  ],
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2"
+  }
 }
