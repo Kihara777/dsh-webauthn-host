@@ -130,10 +130,10 @@ export function apply(ctx, config = {}) {
     log: (message, detail) => console.error(`[passkey] ${message}`, detail ?? ''),
     loadConnection: () => import('./vendor/hostc/dist/index.js'),
   })
-  if (config.dial !== false) {
-    // **不 await**：拨号是长期任务，插件加载不该等它。
-    void dialer.start()
-  }
+  // **不启动任何循环**：隧道只在有人要连时才建（2026-11-29 她纠正）。
+  //
+  // 而「有人要连」这件事由中继通过 19 帧那条长连接的 `connect.incoming`
+  // 告诉 host —— 那条连接由 connector 维护（还没接进插件，见 TODO）。
 
   ctx.effect?.(() => () => {
     disposePanel?.()
@@ -141,7 +141,7 @@ export function apply(ctx, config = {}) {
     disposeBind?.()
     // 把还开着的响应收干净 —— 卸载时挂着一条连接会让 dsh 关不掉。
     whenFinished()
-    // 隧道也要收 —— 否则 dsh 重启时会留下一条幽灵连接。
+    // 把按需建立的隧道都拆掉。
     void dialer.stop()
   })
 }
