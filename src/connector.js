@@ -64,6 +64,8 @@ export class HostConnector {
     /** connectionId → { noise, peerDeviceId } */
     this.tunnels = new Map()
     this.socket = undefined
+    /** relay 计数器由中继校验单调性，每帧递增。 */
+    this.counter = 0
   }
 
   /** 把 https:// 换成 wss:// —— 中继的 WS 与 REST 同源同端口。 */
@@ -221,9 +223,16 @@ export class HostConnector {
       this.log('解不开的密文帧', { connectionId })
       return
     }
-    for (const message of decodeMessage(plaintext)) {
-      void this.#onMessage(tunnel, connectionId, message)
+    // **`decodeMessage` 返回一条消息，不是数组**（2026-11-29 修）。
+    // 我按「一个 relay 帧可能装多条」写的循环，而协议里一帧就是一条。
+    let message
+    try {
+      message = decodeMessage(plaintext)
+    } catch (error) {
+      this.log('解不出的明文', { error: String(error).slice(0, 120) })
+      return
     }
+    void this.#onMessage(tunnel, connectionId, message)
   }
 
   async #onMessage(tunnel, connectionId, message) {
@@ -236,17 +245,20 @@ export class HostConnector {
   }
 
   async #handleRpc(request) {
-    const { id, method } = request
+    // **method 在 payload 里，不在顶层**（2026-11-29 修）。
+    // `createMessage('rpc.request', { method, params })` —— 而 `id` 才是顶层的。
+    const requestId = request.id
+    const { method, params } = request.payload ?? {}
     try {
       if (method === 'harness.transport.describe') {
         // **客户端连上后问的第一件事**。返回能力表，它据此决定能做什么。
-        return createRpcResponse({ id, result: { capabilities: MINIMAL_CAPABILITIES } })
+        return createRpcResponse(requestId, { capabilities: MINIMAL_CAPABILITIES })
       }
       // 其余方法：**明确说「不支持」，不要假装成功**。
       // 假装成功会让客户端在后续调用上莫名其妙地失败。
-      return createRpcError({ id, code: 'METHOD_NOT_FOUND', message: `不支持的方法：${method}` })
+      return createRpcError(requestId, 'METHOD_NOT_FOUND', `不支持的方法：${String(method)}`)
     } catch (error) {
-      return createRpcError({ id, code: 'INTERNAL', message: String(error).slice(0, 200) })
+      return createRpcError(requestId, 'INTERNAL', String(error).slice(0, 200))
     }
   }
 
