@@ -30,6 +30,7 @@ import {
   verifyRegistrationResponse,
 } from '@simplewebauthn/server'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { userHandleForHostId } from './host-id.js'
 
 /** 挑战有效期。**短一点更安全**，但太短会让慢设备超时。 */
 const CHALLENGE_TTL_MS = 5 * 60 * 1000
@@ -90,9 +91,23 @@ export class PasskeyService {
 
   /** ① 注册开始：给浏览器生成 PublicKeyCredentialCreationOptions。 */
   async beginRegistration({ userName, displayName, hostId, rpID, origin, excludeCredentials }) {
-    // **userHandle 自己生成**：它将成为 `account`，所以不能从邮箱推出来
-    // （推导出来的话，同一个人换密钥就会变成两个账号）。
-    const userHandle = randomBytes(16).toString('base64url')
+    // ## userHandle = sha256(hostId)[0..16]（2026-11-29 她定的）
+    //
+    // 原来它是 16 字节随机。改成从 hostId 派生之后：
+    //
+    //     **中继收到 assertion 的 userHandle，就能反推出是哪台 host**
+    //         ↓
+    //     对每个在线 host 现算 sha256(hostId)[:16] 比对
+    //         ↓
+    //     **中继仍然零存储** —— 它只算哈希，比完就丢
+    //
+    // 而「用户选的是钥匙里哪一条」这件事，本身就等于「要连哪台 host」。
+    // 一次 passkey 验证同时完成了**身份认证**与**寻址**。
+    //
+    // 16 字节 = 128 位截断哈希，实际不可能碰撞。
+    // **用共享模块算**（src/host-id.js）—— 中继侧也要用同一个函数反查，
+    // 两处各写一遍就一定会漂。
+    const userHandle = userHandleForHostId(hostId ?? 'dsh-remote')
     // ## 四个字段各归其位（2026-11-27 她定的）
     //
     // 她最初想把 `rpID` 当成「服务名」写成 `dsh-remote` —— **浏览器不允许**：
