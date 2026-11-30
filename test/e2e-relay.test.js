@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-const RELAY_DIR = new URL('../../dsh-passkey-remote', import.meta.url).pathname
+const RELAY_DIR = new URL('../../dsh-webauthn-server', import.meta.url).pathname
 const ACCOUNT = 'e2e@local.test'
 const PASSWORD = 'e2e-only-' + Math.random().toString(36).slice(2)
 const PORT = 18999

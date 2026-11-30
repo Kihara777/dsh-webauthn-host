@@ -1,5 +1,5 @@
 {
-  "name": "@kihara777/dsh-passkey",
+  "name": "@kihara777/dsh-webauthn-host",
   "version": "0.1.0",
   "private": true,
   "type": "module",

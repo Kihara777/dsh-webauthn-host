@@ -1,12 +1,12 @@
 window.__ModuleLoader__.load({
-  id: "@kihara777/dsh-passkey",
+  id: "@kihara777/dsh-webauthn-host",
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
     Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 
     /**
-     * dsh-passkey —— 浏览器端。
+     * dsh-webauthn-host —— 浏览器端。
      *
      * ## 样式是怎么定的（2026-11-28）
      *
@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
      */
     const React = require("react");
 
-    const STYLE_ID = "dsh-passkey-entry-style";
+    const STYLE_ID = "dsh-webauthn-host-entry-style";
     const CSS = [
       // 槽给的是 flex 容器；条目固定 36 宽，不再被拉伸。
       ".dshPasskeyEntry{box-sizing:border-box;flex:none;width:36px;min-width:36px;display:block;margin:4px 2px}",

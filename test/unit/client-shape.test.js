@@ -22,7 +22,7 @@ test('factory 返回 module.exports', () => {
 })
 
 test('id 与包名一致', () => {
-  assert.ok(code.includes('id: "@kihara777/dsh-passkey"'), 'id 与包名不一致')
+  assert.ok(code.includes('id: "@kihara777/dsh-webauthn-host"'), 'id 与包名不一致')
 })
 
 test('导出 apply 与 inject', () => {
