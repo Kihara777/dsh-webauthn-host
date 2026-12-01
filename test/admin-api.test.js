@@ -531,3 +531,49 @@ test('不传 relayLogin → 跳过中继（离线与测试场景）', async () =
   assert.equal(result.ok, true)
   assert.equal(result.relay.skipped, true)
 })
+
+// ── 自动登录：勾了但存不住时必须说 ─────────────────────────────
+
+test('中继说没存下来 → 明确交出去，不静默', async () => {
+  const { api, credentials } = make()
+  credentials.setServer({ origin: 'https://relay.test' })
+  globalThis.fetch = async () => ({
+    ok: true, status: 200,
+    // **中继说「我没存」** —— 用户勾了自动登录，而设施没开。
+    async text() { return JSON.stringify({ accessToken: 'dev-token', refreshToken: 'r', sessionPersisted: false }) },
+  })
+  const result = await api.relayRegister({
+    relayToken: 'tok', hostId: 'h1', identityKey: 'K'.repeat(43), remember: true,
+  })
+  assert.equal(result.ok, true)
+  // **不静默**：那是「看起来生效了，实际没有」的最坏失败。
+  assert.equal(result.sessionPersisted, false)
+})
+
+test('中继说存下来了 → 如实转达', async () => {
+  const { api, credentials } = make()
+  credentials.setServer({ origin: 'https://relay.test' })
+  globalThis.fetch = async () => ({
+    ok: true, status: 200,
+    async text() { return JSON.stringify({ accessToken: 'dev-token', refreshToken: 'r', sessionPersisted: true }) },
+  })
+  const result = await api.relayRegister({
+    relayToken: 'tok', hostId: 'h1', identityKey: 'K'.repeat(43), remember: true,
+  })
+  assert.equal(result.sessionPersisted, true)
+})
+
+test('remember 一路传到请求体里 —— 中途丢掉等于用户没勾', async () => {
+  const { api, credentials } = make()
+  credentials.setServer({ origin: 'https://relay.test' })
+  let sentBody
+  globalThis.fetch = async (_url, init) => {
+    sentBody = JSON.parse(init.body)
+    return { ok: true, status: 200, async text() { return JSON.stringify({ accessToken: 't', refreshToken: 'r' }) } }
+  }
+  await api.relayRegister({ relayToken: 'tok', hostId: 'h1', identityKey: 'K'.repeat(43), remember: true })
+  assert.equal(sentBody.remember, true)
+
+  await api.relayRegister({ relayToken: 'tok', hostId: 'h1', identityKey: 'K'.repeat(43) })
+  assert.equal(sentBody.remember, false, '没勾时也带了 remember: true')
+})

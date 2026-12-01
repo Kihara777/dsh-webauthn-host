@@ -293,7 +293,7 @@ export class AdminApi {
    *     host 这边验   「这把钥匙确实碰了，且碰的是我出的挑战」
    *     中继那边验   「这个账号确实持有这把钥匙的注册记录」
    */
-  async completeConnect({ pendingId, credential, identityKey }) {
+  async completeConnect({ pendingId, credential, identityKey, remember = false }) {
     const entry = this.connectSessionsApi.consume(pendingId)
     if (entry === undefined) return { ok: false, code: 'UNKNOWN_PENDING' }
 
@@ -308,16 +308,16 @@ export class AdminApi {
       }
     }
 
-    return this.#registerWithRelay({ server: entry.server, hostId: this.hostId, identityKey, verifiedCredentialId: verified.credentialId })
+    return this.#registerWithRelay({ server: entry.server, hostId: this.hostId, identityKey, verifiedCredentialId: verified.credentialId, remember })
   }
 
   /** 走完「拿账号 token → register-grant → register」那三步。 */
-  async #registerWithRelay({ server, hostId, identityKey, verifiedCredentialId }) {
+  async #registerWithRelay({ server, hostId, identityKey, verifiedCredentialId, remember = false }) {
     const base = server.replace(/\/$/, '')
     // 中继的账号登录：我们要的是账号 token，而它的来源是同一把钥匙。
     let accountToken
     try {
-      const res = await fetch(base + '/api/v1/auth/login', {
+      const res = await fetch(base + '/api/webauthn/login/session', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         // **中继靠 credentialId 认出这是哪把钥匙** —— 它据此返回带 credentialId 的 token。
@@ -332,9 +332,10 @@ export class AdminApi {
 
     const grant = await this.relayRegisterGrant({ relayToken: accountToken })
     if (!grant.ok) return grant
-    const reg = await this.relayRegister({ relayToken: accountToken, hostId, identityKey })
+    // **remember 一路传到底** —— 用户勾的选择不能在中途丢掉。
+    const reg = await this.relayRegister({ relayToken: accountToken, hostId, identityKey, remember })
     if (!reg.ok) return reg
-    return { ok: true, userHandle: grant.userHandle }
+    return { ok: true, userHandle: grant.userHandle, sessionPersisted: reg.sessionPersisted === true }
   }
 
   /**
@@ -351,7 +352,7 @@ export class AdminApi {
       return { ok: false, code: 'INVALID_MESSAGE' }
     }
     try {
-      const res = await fetch(server.replace(/\/$/, '') + '/api/v1/devices/register-grant', {
+      const res = await fetch(server.replace(/\/$/, '') + '/api/webauthn/devices/grant', {
         method: 'POST',
         headers: { authorization: `Bearer ${relayToken}` },
       })
@@ -374,15 +375,17 @@ export class AdminApi {
    *
    * **identityKey 由 host 自己出** —— 中继不该替它决定这台机器的密码学身份。
    */
-  async relayRegister({ relayToken, hostId, identityKey }) {
+  async relayRegister({ relayToken, hostId, identityKey, remember = false }) {
     const server = this.credentials.getServer()?.origin
     if (server === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
     try {
-      const res = await fetch(server.replace(/\/$/, '') + '/api/v1/devices/register', {
+      const res = await fetch(server.replace(/\/$/, '') + '/api/webauthn/devices', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${relayToken}` },
         body: JSON.stringify({
           v: 1,
+          // **用户的「自动登录」选择**。中继据此决定存不存会话。
+          remember: remember === true,
           device: {
             deviceId: hostId || this.hostId,
             name: this.hostName ?? hostId ?? this.hostId,
@@ -401,7 +404,14 @@ export class AdminApi {
       const tokens = JSON.parse(text)
       // **设备 token 存进凭据库** —— dialer 从那里读，于是自动开始拨号。
       this.credentials.setDeviceToken(tokens.accessToken)
-      return { ok: true }
+
+      // ## 把「到底存下来没有」交出去（2026-12-01）
+      //
+      // 用户勾了自动登录，而中继存不住（没开持久化）时，**必须让他知道**。
+      // 否则他以为勾上了，重启后一切照旧丢失 —— 而没有任何提示。
+      //
+      // 那是我们允许的最坏一种失败：**看起来生效了，实际没有。**
+      return { ok: true, sessionPersisted: tokens.sessionPersisted === true }
     } catch (error) {
       return { ok: false, code: 'RELAY_UNREACHABLE', detail: String(error).slice(0, 160) }
     }
