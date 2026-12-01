@@ -37,7 +37,7 @@ async function main() {
   const deviceId = process.env.DEVICE_ID ?? '01JGXQ0000000000000000PROBE'
 
   // ② 登录
-  const loginRes = await fetch(`${RELAY}/api/v1/auth/login`, {
+  const loginRes = await fetch(`${RELAY}/api/webauthn/login/session`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email: ACCOUNT, password: PASSWORD }),
@@ -50,7 +50,7 @@ async function main() {
   log('已登录', { displayName: login.displayName })
 
   // ③ 设备登记 —— 中继靠这张表在 hello 时认人
-  const regRes = await fetch(`${RELAY}/api/v1/devices/register`, {
+  const regRes = await fetch(`${RELAY}/api/webauthn/devices`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
     body: JSON.stringify({

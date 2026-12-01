@@ -99,7 +99,12 @@ export async function handle(req, res, deps, options = {}) {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost')
     // **前缀剥掉**：dsh 传进来的是完整 pathname。
-    const path = url.pathname.replace(/^\/api\/passkey(-bind)?/, '') || '/'
+    // **两种入口**（剥掉前缀之后都落到同一张动作表上）：
+//     /api/webauthn/bind/<action>   匿名可绑（首次绑定没有登录态）
+//     /api/webauthn/<action>        管理动作（要登录）
+// **先剥长的那个**，否则 /bind/begin 会被当成管理动作。
+const path = url.pathname.replace(/^\/api\/webauthn\/bind/, '')
+      .replace(/^\/api\/webauthn/, '') || '/'
     const method = req.method ?? 'GET'
 
     // **匿名入口只做绑定，绝不放管理动作。**
@@ -294,7 +299,7 @@ const log = (msg, cls) => {
 }
 
 async function api(method, path, body) {
-  const res = await fetch('/api/passkey/' + path, {
+  const res = await fetch('/api/webauthn/' + path, {
     method: method,
     headers: { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -445,7 +450,7 @@ function renderConnect(status) {
       try {
         // **options 由 host 出，页面只是搬运** —— 中继看不到任何数据。
         var result = await api('POST', 'connect/begin', {
-          returnUrl: location.origin + '/api/passkey/panel',
+          returnUrl: location.origin + '/api/webauthn/panel',
         })
         location.href = result.url
       } catch (e) {
@@ -535,7 +540,7 @@ document.getElementById('bind').onclick = async function () {
     // 这里不再传 —— **单一来源**，避免「面板显示的」和「实际用的」不一致。
     var body = { returnUrl: location.href.split('?')[0], label: '新设备' }
     // **首次绑定走匿名入口**（那时还没有设备，不可能已登录）。
-    var res = await fetch('/api/passkey-bind/bind/begin', {
+    var res = await fetch('/api/webauthn/bind/bind/begin', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -584,7 +589,7 @@ document.getElementById('bind').onclick = async function () {
     return
   }
 
-  fetch('/api/passkey-bind/bind/complete', {
+  fetch('/api/webauthn/bind/bind/complete', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ pendingId: pid, credential: decoded }),

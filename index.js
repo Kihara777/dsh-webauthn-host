@@ -69,7 +69,10 @@ export function apply(ctx, config = {}) {
     passkey,
     credentials,
     hostId,
-    bindBaseUrl: config.bindBaseUrl ?? 'https://dsh.g41.moe/passkey/bind',
+    // **不再有写死的默认中继**（2026-12-01）：
+    // 用户设过中继就用那个；没设就是 SERVER_NOT_SET —— 明确失败，
+    // 而不是静默跳到一台写死的机器上。
+    bindBaseUrl: config.bindBaseUrl,
     returnUrlAllowlist: config.returnUrlAllowlist ?? [],
   })
   const admin = new AdminApi({ credentials, activeCredentials, bindApi, passkey, hostId })
@@ -88,14 +91,14 @@ export function apply(ctx, config = {}) {
   // **只放开这一个路径**，其余管理动作仍然要登录。
   const disposePanel = webServer.register({
     kind: 'exact',
-    path: '/api/passkey/panel',
+    path: '/api/webauthn/panel',
     auth: 'anonymous',
     handler: (req, res) => handle(req, res, deps),
   })
 
   const disposeAdmin = webServer.register({
     kind: 'prefix',
-    path: '/api/passkey',
+    path: '/api/webauthn',
     auth: 'required',
     handler: (req, res) => handle(req, res, deps),
   })
@@ -103,7 +106,7 @@ export function apply(ctx, config = {}) {
   // 首次绑定：匿名可达，但 handler 内部判回环（见 handler.js 的 requireLoopback）。
   const disposeBind = webServer.register({
     kind: 'prefix',
-    path: '/api/passkey-bind',
+    path: '/api/webauthn/bind',
     auth: 'anonymous',
     handler: (req, res) => handle(req, res, deps, { allowAnonymous: true }),
   })

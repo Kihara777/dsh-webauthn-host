@@ -61,7 +61,7 @@ function makeDeps({ passkeyService } = {}) {
   }
   const bindApi = new BindApi({
     sessions, passkey, credentials, hostId: HOST_ID,
-    bindBaseUrl: 'https://relay.test/passkey/bind',
+    bindBaseUrl: 'https://relay.test/api/webauthn/bind/page',
   })
   const admin = new AdminApi({ credentials, activeCredentials, bindApi, hostId: HOST_ID })
   return { passkey, credentials, activeCredentials, sessions, bindApi, admin, hostId: HOST_ID }
@@ -100,9 +100,9 @@ test('匿名入口：非回环也能发起绑定 —— 兜底改成了「待激
   const deps = makeDeps()
   deps.admin.saveServer('https://relay.test')
   const result = await run(deps, {
-    method: 'POST', url: '/api/passkey-bind/bind/begin',
+    method: 'POST', url: '/api/webauthn/bind/bind/begin',
     // **returnUrl 要与请求同源**（判据改过了）。
-    body: { returnUrl: 'http://localhost:8625/api/passkey/panel' },
+    body: { returnUrl: 'http://localhost:8625/api/webauthn/panel' },
     // 手机上访问时就是局域网地址，不是回环。
     remoteAddress: '192.168.31.5',
   }, { allowAnonymous: true })
@@ -115,7 +115,7 @@ test('匿名入口：非回环也能发起绑定 —— 兜底改成了「待激
 test('匿名入口：回环可以发起绑定', async () => {
   const deps = makeDeps()
   const result = await run(deps, {
-    method: 'POST', url: '/api/passkey-bind/bind/begin',
+    method: 'POST', url: '/api/webauthn/bind/bind/begin',
     body: { returnUrl: 'http://localhost:8625/admin', label: '手机' },
   }, { allowAnonymous: true })
   assert.equal(result.status, 200)
@@ -126,7 +126,7 @@ test('匿名入口：回环可以发起绑定', async () => {
 test('匿名入口：**不放管理动作** —— 这是这条路由最要紧的一条', async () => {
   const deps = makeDeps()
   const result = await run(deps, {
-    method: 'GET', url: '/api/passkey-bind/devices',
+    method: 'GET', url: '/api/webauthn/bind/devices',
   }, { allowAnonymous: true })
   // 即便来自回环，匿名路由也只做绑定。
   assert.equal(result.status, 404)
@@ -137,7 +137,7 @@ test('匿名入口：**不放管理动作** —— 这是这条路由最要紧�
 
 test('管理入口：列设备', async () => {
   const deps = makeDeps()
-  const result = await run(deps, { method: 'GET', url: '/api/passkey/devices' })
+  const result = await run(deps, { method: 'GET', url: '/api/webauthn/devices' })
   assert.equal(result.status, 200)
   assert.deepEqual(result.body.devices, [])
 })
@@ -145,7 +145,7 @@ test('管理入口：列设备', async () => {
 test('管理入口：作废不存在的凭据 → 409', async () => {
   const deps = makeDeps()
   const result = await run(deps, {
-    method: 'POST', url: '/api/passkey/revoke', body: { credentialId: 'nope' },
+    method: 'POST', url: '/api/webauthn/revoke', body: { credentialId: 'nope' },
   })
   // **409 而不是 500**：状态不允许不是服务器出错。
   assert.equal(result.status, 409)
@@ -154,14 +154,14 @@ test('管理入口：作废不存在的凭据 → 409', async () => {
 
 test('管理入口：缺 credentialId → 400', async () => {
   const deps = makeDeps()
-  const result = await run(deps, { method: 'POST', url: '/api/passkey/revoke', body: {} })
+  const result = await run(deps, { method: 'POST', url: '/api/webauthn/revoke', body: {} })
   assert.equal(result.status, 400)
   assert.equal(result.body.code, 'INVALID_MESSAGE')
 })
 
 test('管理入口：坏 JSON → 400，不是崩掉', async () => {
   const deps = makeDeps()
-  const req = fakeReq({ method: 'POST', url: '/api/passkey/revoke' })
+  const req = fakeReq({ method: 'POST', url: '/api/webauthn/revoke' })
   // 手工塞一段坏 JSON
   req[Symbol.asyncIterator] = async function* () { yield Buffer.from('{oops') }
   const res = fakeRes()
@@ -171,7 +171,7 @@ test('管理入口：坏 JSON → 400，不是崩掉', async () => {
 
 test('未知路径 → 404，不是静默成功', async () => {
   const deps = makeDeps()
-  const result = await run(deps, { method: 'GET', url: '/api/passkey/nope' })
+  const result = await run(deps, { method: 'GET', url: '/api/webauthn/nope' })
   assert.equal(result.status, 404)
   assert.equal(result.body.code, 'NOT_IMPLEMENTED')
 })
@@ -180,7 +180,7 @@ test('规则：正在使用的凭据不能作废，理由是「先断开」', as
   const deps = makeDeps()
   deps.credentials.put({ credentialId: 'a', publicKey: 'pk', name: '手机', hostId: HOST_ID })
   deps.activeCredentials.attach('a', 'dev', { close() {} })
-  const result = await run(deps, { method: 'POST', url: '/api/passkey/revoke', body: { credentialId: 'a' } })
+  const result = await run(deps, { method: 'POST', url: '/api/webauthn/revoke', body: { credentialId: 'a' } })
   assert.equal(result.status, 409)
   assert.equal(result.body.code, 'IN_USE')
   assert.match(result.body.hint, /先断开/)
@@ -194,7 +194,7 @@ test('卸载时把挂着的响应收掉 —— 否则 dsh 关不掉', async () =
   res.end = function () { /* 同上 */ }
   res.destroy = function () { this.destroyed = true }
 
-  const pending = handle(fakeReq({ method: 'GET', url: '/api/passkey/devices' }), res, deps)
+  const pending = handle(fakeReq({ method: 'GET', url: '/api/webauthn/devices' }), res, deps)
   await pending
   // 这一条请求其实已经走完了，但 res 没 end —— 它仍然登记着。
   const closed = whenFinished()
@@ -206,7 +206,7 @@ test('GET /panel 返回整页，且脚本能解析 —— 2026-11-27 那三个 b
   const deps = makeDeps()
   // **不能走 run()**：它把响应体当 JSON 解析，而这一条返回的是 HTML。
   const res = fakeRes()
-  await handle(fakeReq({ method: 'GET', url: '/api/passkey/panel' }), res, deps)
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
   const html = res.captured.body
   assert.match(html, /设备与凭据/)
   const script = html.match(/<script>([\s\S]*?)<\/script>/)
@@ -231,7 +231,7 @@ test('待激活的排在列表最前，动作是「启用」', async () => {
   deps.credentials.activate('old')
   deps.credentials.put({ credentialId: 'new', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
 
-  const result = await run(deps, { method: 'GET', url: '/api/passkey/devices' })
+  const result = await run(deps, { method: 'GET', url: '/api/webauthn/devices' })
   // **待激活的更靠前** —— 它等着人处理，而人打开面板就是要处理它。
   assert.equal(result.body.devices[0].credentialId, 'new')
   assert.equal(result.body.devices[0].action, 'activate')
@@ -241,7 +241,7 @@ test('待激活的排在列表最前，动作是「启用」', async () => {
 test('POST /activate 启用之后就能用了', async () => {
   const deps = makeDeps()
   deps.credentials.put({ credentialId: 'a', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID })
-  const result = await run(deps, { method: 'POST', url: '/api/passkey/activate', body: { credentialId: 'a' } })
+  const result = await run(deps, { method: 'POST', url: '/api/webauthn/activate', body: { credentialId: 'a' } })
   assert.equal(result.status, 200)
   assert.equal(result.body.status, 'active')
   assert.equal(deps.credentials.isUsable('a'), true)
@@ -249,7 +249,7 @@ test('POST /activate 启用之后就能用了', async () => {
 
 test('启用一条不存在的凭据 → 409', async () => {
   const deps = makeDeps()
-  const result = await run(deps, { method: 'POST', url: '/api/passkey/activate', body: { credentialId: 'nope' } })
+  const result = await run(deps, { method: 'POST', url: '/api/webauthn/activate', body: { credentialId: 'nope' } })
   assert.equal(result.status, 409)
   assert.equal(result.body.code, 'UNKNOWN_CREDENTIAL')
 })
@@ -268,24 +268,24 @@ test('重新注册一把已在用的钥匙，不打回待激活', () => {
 test('面板脚本能解析跳回来的 attestation', async () => {
   const deps = makeDeps()
   const res = fakeRes()
-  await handle(fakeReq({ method: 'GET', url: '/api/passkey/panel' }), res, deps)
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
   const html = res.captured.body
 
   // 这一段是「浏览器直接把结果交给 host」的落点 —— 它坏了，
   // 绑定页做完 WebAuthn 之后结果就丢了，而表现是「碰了钥匙但没反应」。
   assert.match(html, /location\.hash/, '面板没有读 fragment')
   assert.match(html, /history\.replaceState/, '读完没有清 hash —— attestation 会留在历史里')
-  assert.match(html, /\/api\/passkey-bind\/bind\/complete/, '没有把结果交给 host')
+  assert.match(html, /\/api\/webauthn\/bind\/bind\/complete/, '没有把结果交给 host')
 })
 
 test('清 hash 在发请求之前 —— 失败也不留那条 URL', async () => {
   const deps = makeDeps()
   const res = fakeRes()
-  await handle(fakeReq({ method: 'GET', url: '/api/passkey/panel' }), res, deps)
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
   const html = res.captured.body
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
   const clearAt = script.indexOf('history.replaceState')
-  const fetchAt = script.indexOf('/api/passkey-bind/bind/complete')
+  const fetchAt = script.indexOf('/api/webauthn/bind/bind/complete')
   // **顺序有意义**：先清再发，请求失败时那条带 attestation 的 URL 也不在了。
   assert.ok(clearAt > 0 && fetchAt > 0 && clearAt < fetchAt, '清 hash 应当在发请求之前')
 })

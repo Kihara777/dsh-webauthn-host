@@ -48,11 +48,11 @@ async function authenticate(deviceId, role) {
   const pair = generateKeyPair()
   // **已是 base64url 字符串，不要再编码一次**（见 probe-connect 的说明）
   const identity = { privateKey: pair.privateKey, publicKey: pair.publicKey }
-  const login = await (await fetch(`${RELAY}/api/v1/auth/login`, {
+  const login = await (await fetch(`${RELAY}/api/webauthn/login/session`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email: ACCOUNT, password: PASSWORD }),
   })).json()
-  const reg = await (await fetch(`${RELAY}/api/v1/devices/register`, {
+  const reg = await (await fetch(`${RELAY}/api/webauthn/devices`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${login.token}` },
     body: JSON.stringify({
       v: 1,
@@ -125,7 +125,7 @@ async function runClient() {
   // 控制帧里**没有** hostIdentityKey —— `connect.accepted` 的 schema 里就没有
   // 这个字段。client 拿公钥的唯一途径是设备查询，而那个端点正是
   // 「寻址 + 在线」的用途：**我们从 passkey 里知道要连谁，才知道问哪一台。**
-  const deviceRes = await fetch(`${RELAY}/api/v1/devices/${DEVICE_ID}`, {
+  const deviceRes = await fetch(`${RELAY}/api/webauthn/devices/${DEVICE_ID}`, {
     headers: { authorization: `Bearer ${accountToken}` },
   })
   if (!deviceRes.ok) {

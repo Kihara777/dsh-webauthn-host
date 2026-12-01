@@ -39,7 +39,7 @@ function make(overrides = {}) {
     sessions: new BindingSessions(),
     credentials,
     hostId: HOST_ID,
-    bindBaseUrl: 'https://relay.test/passkey/bind',
+    bindBaseUrl: 'https://relay.test/api/webauthn/bind/page',
     allowedServers: overrides.allowedServers ?? [],
     passkey: fakePasskey,
   })
@@ -202,7 +202,7 @@ test('设过服务器之后用记住的那台', async () => {
   api.saveServer('https://relay.test')
   const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin', requestOrigin: 'http://localhost:8625' })
   assert.equal(result.ok, true)
-  assert.match(result.redirectUrl, /^https:\/\/relay\.test\/passkey\/bind/)
+  assert.match(result.redirectUrl, /^https:\/\/relay\.test\/api\/webauthn\/bind\/page/)
 })
 
 test('拒绝 http 的服务器 —— 那里 WebAuthn 根本不可用', async () => {
@@ -307,7 +307,7 @@ test('returnUrl 与请求同源时放行 —— 局域网域名也行了', async
   api.saveServer('https://relay.test')
   // 用户在手机上用 harukax.lan 打开面板，跳回同一个地址就该允许。
   const result = await api.startBinding({
-    returnUrl: 'http://harukax.lan:8625/api/passkey/panel',
+    returnUrl: 'http://harukax.lan:8625/api/webauthn/panel',
     requestOrigin: 'http://harukax.lan:8625',
   })
   assert.equal(result.ok, true)
@@ -348,7 +348,7 @@ test('rp.id 用中继域名的 hostname，不是面板的域名', async () => {
   const { api } = make()
   api.saveServer('https://dsh.g41.moe')
   const result = await api.startBinding({
-    returnUrl: 'http://harukax.lan:8625/api/passkey/panel',
+    returnUrl: 'http://harukax.lan:8625/api/webauthn/panel',
     requestOrigin: 'http://harukax.lan:8625',
   })
   assert.equal(result.ok, true)
@@ -369,7 +369,7 @@ test('expectedOrigin 也从中继地址取 —— 与 rp.id 同源', async () =>
     },
   }
   await api.startBinding({
-    returnUrl: 'http://harukax.lan:8625/api/passkey/panel',
+    returnUrl: 'http://harukax.lan:8625/api/webauthn/panel',
     requestOrigin: 'http://harukax.lan:8625',
   })
   // **两者必须说的是同一件事**：绑定发生在哪个网站。
@@ -392,7 +392,7 @@ test('excludeCredentials 来自 host 凭据库，不是 PasskeyService 的内存
     },
   }
   await api.startBinding({
-    returnUrl: 'http://localhost:8625/api/passkey/panel',
+    returnUrl: 'http://localhost:8625/api/webauthn/panel',
     requestOrigin: 'http://localhost:8625',
   })
   assert.deepEqual(seen, [{ id: 'already-bound', transports: ['usb'] }])
@@ -459,12 +459,12 @@ test('beginConnect：options 进 fragment，且是 m=get 模式', async () => {
   const { api, credentials } = make()
   credentials.setServer({ origin: 'https://relay.test' })
   const result = await api.beginConnect({
-    returnUrl: 'http://localhost:8625/api/passkey/panel',
+    returnUrl: 'http://localhost:8625/api/webauthn/panel',
     requestOrigin: 'http://localhost:8625',
   })
   assert.equal(result.ok, true)
   // **指向那张纯静态页**，而不是 /auth/passkey/start（那页要过中继）。
-  assert.match(result.url, /\/passkey\/bind#/)
+  assert.match(result.url, /\/api\/webauthn\/bind\/page#/)
   assert.match(result.url, /m=get/)
   assert.match(result.url, /o=/)
   // **pendingId 在 fragment 里** —— 中继看不到它。
@@ -474,7 +474,7 @@ test('beginConnect：options 进 fragment，且是 m=get 模式', async () => {
 test('末设置中继 → beginConnect 拒绝', async () => {
   const { api } = make()
   const result = await api.beginConnect({
-    returnUrl: 'http://localhost:8625/api/passkey/panel',
+    returnUrl: 'http://localhost:8625/api/webauthn/panel',
     requestOrigin: 'http://localhost:8625',
   })
   assert.equal(result.ok, false)

@@ -76,7 +76,8 @@ export class BindApi {
    * @param {import('./passkey.js').PasskeyService} options.passkey
    * @param {import('./host-credentials.js').HostCredentialStore} options.credentials
    * @param {string} options.hostId    本机的 deviceId
-   * @param {string} options.bindBaseUrl  server 上的绑定页地址（如 https://dsh.g41.moe/passkey/bind）
+   * @param {string} options.bindBaseUrl  **兜底**的中继地址（形如 https://relay.example）。
+ *   **正常情况下不该用到它** —— 用户设过中继就用那个，没设就该明确报错。
    * @param {string[]} [options.returnUrlAllowlist]  额外的允许回调主机名
    * @param {() => Date} [options.now]
    */
@@ -248,8 +249,19 @@ export class BindApi {
    * `null` 表示拒绝 —— **调用方必须检查**，不检查就会拿 undefined 去 new URL。
    */
   #resolveServer(serverUrl) {
-    // 没指定就用配置里那台（单服务器部署的常见情形）。
+    // ## 没设中继时**明确拒绝**，不用写死的兜底地址（2026-12-01 修）
+    //
+    // 原来这里 fallback 到 `bindBaseUrl`，而它的默认值是
+    // `https://dsh.g41.moe/passkey/bind` —— **一台写死的中继**。
+    //
+    // 后果：用户设了别台中继，绑定却仍往 dsh.g41.moe 跳；
+    // 而更糟的是**它掩盖了配置缺失** —— 用户没配时不报错，
+    // 而是静默跳到一台错的中继上，然后在那里失败。
+    //
+    // 现在：用户设过就用它；没设就是 SERVER_NOT_SET。
+    // `bindBaseUrl` 仍然存在，但只在**显式配置**时才算数。
     const raw = serverUrl ?? this.bindBaseUrl
+    if (raw === undefined) return undefined
     let url
     try {
       url = new URL(raw)
@@ -272,7 +284,8 @@ export class BindApi {
     // 不是「只认配置里那台」。**
     //
     // 名单非空时仍然严格校验 —— 那是部署方主动加的限制。
-    url.pathname = '/passkey/bind'
+    // **路径是我们自己定的**，而主机来自用户设置的中继地址。
+    url.pathname = '/api/webauthn/bind/page'
     return url.href
   }
 

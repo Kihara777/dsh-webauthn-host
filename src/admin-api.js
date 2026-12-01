@@ -265,7 +265,7 @@ export class AdminApi {
     const base = server.replace(/\/$/, '')
     const encoded = Buffer.from(JSON.stringify(options), 'utf8').toString('base64url')
     // **一切能藏的都在 fragment 里**：pendingId、options、回调地址、模式。
-    const url = base + '/passkey/bind#p=' + encodeURIComponent(pendingId)
+    const url = base + '/api/webauthn/bind/page#p=' + encodeURIComponent(pendingId)
       + '&o=' + encodeURIComponent(encoded)
       + '&r=' + encodeURIComponent(returnUrl)
       + '&m=get'
@@ -449,6 +449,6 @@ export function normalizeServerUrl(raw) {
   // **http 一律拒**：绑定页要在安全上下文里跑 WebAuthn。
   if (url.protocol !== 'https:') return undefined
   if (url.username !== '' || url.password !== '') return undefined
-  // 只留 origin：路径由我们决定（/passkey/bind）。
+  // 只留 origin：路径由我们决定（/api/webauthn/bind/page）。
   return url.origin
 }
