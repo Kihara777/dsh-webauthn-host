@@ -76,14 +76,14 @@ window.__ModuleLoader__.load({
     /**
      * 侧栏底部那个入口。
      *
-     * 面板本身是一张**独立整页**（`/api/passkey/panel`），不在 React 里
+     * 面板本身是一张**独立整页**（`/api/webauthn/panel`），不在 React 里
      * 重画一遍列表 —— 那样两个界面会漂。也正因为是整页，
      * 才适合放「作废」这种不可逆动作：浮层容易误点外层就关掉。
      */
     function PasskeyEntry(props) {
       ensureStyle();
       const wide = props?.wide === true;
-      const open = () => globalThis.open?.("/api/passkey/panel", "_blank", "noopener");
+      const open = () => globalThis.open?.("/api/webauthn/panel", "_blank", "noopener");
       return React.createElement(
         "div",
         { className: "dshPasskeyEntry" + (wide ? " isWide" : "") },

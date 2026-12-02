@@ -63,3 +63,23 @@ test('用宿主的 CSS 变量，不写死颜色', () => {
 test('用上槽给的 wide —— 否则展开态是一排小方块', () => {
   assert.ok(code.includes('props?.wide') || code.includes('props.wide'), '没有读 props.wide')
 })
+
+test('**入口打开的是现有路径** —— 改了路由就必须一起改这里', () => {
+  // 2026-12-02 实机踩到：路径统一到 /api/webauthn/ 之后，
+  // client.js 里那个 globalThis.open 还指着 /api/passkey/panel，
+  // 于是点侧栏按钮得到一页 "not found"。
+  //
+  // **这条测试的价值在于它比对的是「两边」**：路由注册的地方与入口打开的地方。
+  const client = readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
+  const index = readFileSync(new URL('../../index.js', import.meta.url), 'utf8')
+
+  // 从 index.js 里取出面板路由的 path
+  const registered = /path: '(\/api\/webauthn\/panel)'/.exec(index)
+  assert.ok(registered !== null, 'index.js 里没找到面板路由')
+  const panelPath = registered[1]
+
+  // client.js 里那个 open 必须指向同一个
+  assert.ok(client.includes(`"${panelPath}"`), `入口打开的不是 ${panelPath}`)
+  // **旧路径不该还留着** —— 留着就说明有一处没跟上
+  assert.equal(client.includes('/api/passkey'), false, 'client.js 里还有旧路径')
+})
