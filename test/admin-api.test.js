@@ -39,7 +39,9 @@ function make(overrides = {}) {
     sessions: new BindingSessions(),
     credentials,
     hostId: HOST_ID,
-    bindBaseUrl: 'https://relay.test/api/webauthn/bind/page',
+    // **不设 bindBaseUrl**（2026-12-02）：生产上那个默认值已经拿掉了，
+    // 测试若还给一份，就会测出一个生产上不存在的兜底。
+    bindBaseUrl: overrides.bindBaseUrl,
     allowedServers: overrides.allowedServers ?? [],
     passkey: fakePasskey,
   })
@@ -576,4 +578,32 @@ test('remember 一路传到请求体里 —— 中途丢掉等于用户没勾', 
 
   await api.relayRegister({ relayToken: 'tok', hostId: 'h1', identityKey: 'K'.repeat(43) })
   assert.equal(sentBody.remember, false, '没勾时也带了 remember: true')
+})
+
+test('**匿名入口不传 serverUrl 时，用记住的那台**', async () => {
+  // 2026-12-02 实机踩到：回退逻辑只在 AdminApi.startBinding 里，
+  // 而面板按钮走的是匿名入口（直接调 bindApi.begin）—— 于是
+  // serverUrl 是 undefined，直接落到 SERVER_NOT_ALLOWED。
+  //
+  // **回退该在两条路的汇合点**（BindApi.begin），不在上游。
+  const { api, credentials } = make()
+  credentials.setServer({ origin: 'https://relay.test' })
+  const result = await api.bindApi.begin({
+    returnUrl: 'http://localhost:8625/api/webauthn/panel',
+    requestOrigin: 'http://localhost:8625',
+    // **故意不传 serverUrl** —— 那正是面板按钮的形态
+  })
+  assert.equal(result.ok, true, `失败：${result.code}`)
+  assert.match(result.redirectUrl, /^https:\/\/relay\.test\/api\/webauthn\/bind\/page/)
+})
+
+test('没设中继又没传 → SERVER_NOT_SET 那类明确失败，不猜', async () => {
+  const { api } = make()
+  const result = await api.bindApi.begin({
+    returnUrl: 'http://localhost:8625/api/webauthn/panel',
+    requestOrigin: 'http://localhost:8625',
+  })
+  assert.equal(result.ok, false)
+  // **明确失败**，而不是静默跳到一台写死的机器上。
+  assert.equal(result.code, 'SERVER_NOT_ALLOWED')
 })

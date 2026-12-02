@@ -105,11 +105,24 @@ export class BindApi {
     if (!isAllowedReturnUrl(returnUrl, requestOrigin)) {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
     }
+    // ## 没给 serverUrl 就用记住的那台（2026-12-02 修）
+    //
+    // 回退本来放在 `AdminApi.startBinding` 里，而**进入 begin 的入口有两条**：
+    //
+    //     管理入口  /api/webauthn/bind      → startBinding（有回退）
+    //     匿名入口  /api/webauthn/bind/begin → **直接调 begin（没有回退）**
+    //
+    // 而面板按钮走的是匿名入口 —— 于是 `serverUrl` 是 undefined，
+    // 而 `bindBaseUrl` 的默认值又被我拿掉了，直接落到 SERVER_NOT_ALLOWED。
+    //
+    // **回退该放在这里**，因为这是两条路的汇合点。放在上游注定漏一条。
     const isFirstBind = this.credentials.size === 0
     // **先解析中继地址**：rpID 要从它取，而 options 又需要 rpID。
     // 顺序反了的话 reference error —— 而那种错在测试里是一行 `Cannot access
     // 'base' before initialization`，看着不像「顺序问题」。
-    const base = this.#resolveServer(serverUrl)
+    // 用户设过中继就用它 —— 用户的选择优先于任何配置兜底。
+    const remembered = this.credentials.getServer?.()?.origin
+    const base = this.#resolveServer(serverUrl ?? remembered)
     if (base === undefined) return { ok: false, code: 'SERVER_NOT_ALLOWED' }
     // **options 必须在这里生成**：challenge 要放进 fragment，而它由
     // PasskeyService 出。生成一次、用一次，不留在任何共享状态里。
