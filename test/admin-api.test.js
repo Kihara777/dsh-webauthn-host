@@ -608,3 +608,24 @@ test('没设中继又没传 → SERVER_NOT_SET 那类明确失败，不猜', asy
   // **明确失败**，而不是静默跳到一台写死的机器上。
   assert.equal(result.code, 'SERVER_NOT_ALLOWED')
 })
+
+test('**连接中继的 rp.id 也是中继域名** —— 与绑定同一个坑', async () => {
+  // 2026-12-03 实机踩到：绑定时我修过这一条（rp.id 要从页面所在域取），
+  // 而**连接中继那条路漏了** —— beginLogin 仍旧用配置里的 rpID（host 的域）。
+  //
+  // 症状在浏览器端：`rp.id is not a registrable domain suffix`，
+  // 而服务端一切正常，所以只有真机会露出来。
+  const { api, credentials } = make()
+  credentials.setServer({ origin: 'https://dsh.g41.moe' })
+  let seen = null
+  api.passkey = {
+    async beginLogin({ rpID }) { seen = rpID; return { options: { challenge: 'C', allowCredentials: [] } } },
+  }
+  const result = await api.beginConnect({
+    returnUrl: 'http://harukax.lan:8625/api/webauthn/panel',
+    requestOrigin: 'http://harukax.lan:8625',
+  })
+  assert.equal(result.ok, true, `失败：${result.code}`)
+  // **不是配置里的 harukax.lan，而是中继域名。**
+  assert.equal(seen, 'dsh.g41.moe')
+})

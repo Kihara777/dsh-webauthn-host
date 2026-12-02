@@ -230,9 +230,21 @@ export class PasskeyService {
   }
 
   /** ③ 登录开始：生成 challenge，列出允许的凭据。 */
-  async beginLogin() {
+  /**
+   * ② 登录开始：给浏览器生成 PublicKeyCredentialRequestOptions。
+   *
+   * **`rpID` 必须由调用方给**（2026-12-03）—— 它与绑定那边是同一个坑：
+   *
+   *     登录页跑在**中继**的域名下（dsh.g41.moe）
+   *     而配置里的 rpID 是 host 自己的域名（harukax.lan）
+   *     ↓
+   *     浏览器直接拒：`rp.id is not a registrable domain suffix`
+   *
+   * 而那条错在**浏览器端**，服务端一切正常 —— 所以它只会在真机上露出来。
+   */
+  async beginLogin({ rpID } = {}) {
     const options = await generateAuthenticationOptions({
-      rpID: this.rpID,
+      rpID: rpID ?? this.rpID,
       // **空数组 = 允许任意已注册凭据**（可发现凭据，钥匙自己会亮）。
       allowCredentials: [],
       userVerification: 'preferred',

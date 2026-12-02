@@ -255,7 +255,11 @@ export class AdminApi {
     if (!isAllowedReturnUrl(returnUrl, requestOrigin)) {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
     }
-    const { options } = await this.passkey.beginLogin()
+    // **rpID 是中继域名的 hostname** —— 登录页跑在那边。
+    // 与绑定那条路**同一个道理**：rp.id 必须等于页面所在域，
+    // 而不是 host 自己的域。我修了绑定那条、漏了这条。
+    const rpID = new URL(server).hostname
+    const { options } = await this.passkey.beginLogin({ rpID })
     const pendingId = this.connectSessionsApi.create({
       returnUrl,
       // **challenge 就在 options 里** —— 记下来是为了 complete 时比对。
