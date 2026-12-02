@@ -103,8 +103,15 @@ export async function handle(req, res, deps, options = {}) {
 //     /api/webauthn/bind/<action>   匿名可绑（首次绑定没有登录态）
 //     /api/webauthn/<action>        管理动作（要登录）
 // **先剥长的那个**，否则 /bind/begin 会被当成管理动作。
-const path = url.pathname.replace(/^\/api\/webauthn\/bind/, '')
-      .replace(/^\/api\/webauthn/, '') || '/'
+// **只剥 /api/webauthn 这一段**，留下动作自己的路径：
+//     /api/webauthn/bind/begin  →  /bind/begin   ← 匿名入口那张表认这个
+//     /api/webauthn/panel       →  /panel        ← 管理入口
+//
+// 2026-12-02 实机踩到：我一开始多剥了一段 `/bind`，
+// 于是剩下 `/begin`，与动作表里的 `/bind/begin` 对不上，
+// 返回 NOT_IMPLEMENTED 而 path 显示的是 `/begin` —— 看着像「路由没实现」，
+// **其实是剥过头了**。
+const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
     const method = req.method ?? 'GET'
 
     // **匿名入口只做绑定，绝不放管理动作。**
