@@ -46,7 +46,8 @@
     "src/*.js",
     "locale/*.json",
     "docs",
-    "icon.svg"
+    "icon.svg",
+    "vendor"
   ],
   "devDependencies": {
     "@types/node": "^26.6.11",
