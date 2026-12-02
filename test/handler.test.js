@@ -100,7 +100,7 @@ test('匿名入口：非回环也能发起绑定 —— 兜底改成了「待激
   const deps = makeDeps()
   deps.admin.saveServer('https://relay.test')
   const result = await run(deps, {
-    method: 'POST', url: '/api/webauthn/bind/bind/begin',
+    method: 'POST', url: '/api/webauthn/bind/begin',
     // **returnUrl 要与请求同源**（判据改过了）。
     body: { returnUrl: 'http://localhost:8625/api/webauthn/panel' },
     // 手机上访问时就是局域网地址，不是回环。
@@ -115,7 +115,7 @@ test('匿名入口：非回环也能发起绑定 —— 兜底改成了「待激
 test('匿名入口：回环可以发起绑定', async () => {
   const deps = makeDeps()
   const result = await run(deps, {
-    method: 'POST', url: '/api/webauthn/bind/bind/begin',
+    method: 'POST', url: '/api/webauthn/bind/begin',
     body: { returnUrl: 'http://localhost:8625/admin', label: '手机' },
   }, { allowAnonymous: true })
   assert.equal(result.status, 200)
@@ -275,7 +275,7 @@ test('面板脚本能解析跳回来的 attestation', async () => {
   // 绑定页做完 WebAuthn 之后结果就丢了，而表现是「碰了钥匙但没反应」。
   assert.match(html, /location\.hash/, '面板没有读 fragment')
   assert.match(html, /history\.replaceState/, '读完没有清 hash —— attestation 会留在历史里')
-  assert.match(html, /\/api\/webauthn\/bind\/bind\/complete/, '没有把结果交给 host')
+  assert.match(html, /\/api\/webauthn\/bind\/complete/, '没有把结果交给 host')
 })
 
 test('清 hash 在发请求之前 —— 失败也不留那条 URL', async () => {
@@ -285,7 +285,7 @@ test('清 hash 在发请求之前 —— 失败也不留那条 URL', async () =>
   const html = res.captured.body
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
   const clearAt = script.indexOf('history.replaceState')
-  const fetchAt = script.indexOf('/api/webauthn/bind/bind/complete')
+  const fetchAt = script.indexOf('/api/webauthn/bind/complete')
   // **顺序有意义**：先清再发，请求失败时那条带 attestation 的 URL 也不在了。
   assert.ok(clearAt > 0 && fetchAt > 0 && clearAt < fetchAt, '清 hash 应当在发请求之前')
 })

@@ -547,7 +547,7 @@ document.getElementById('bind').onclick = async function () {
     // 这里不再传 —— **单一来源**，避免「面板显示的」和「实际用的」不一致。
     var body = { returnUrl: location.href.split('?')[0], label: '新设备' }
     // **首次绑定走匿名入口**（那时还没有设备，不可能已登录）。
-    var res = await fetch('/api/webauthn/bind/bind/begin', {
+    var res = await fetch('/api/webauthn/bind/begin', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -596,7 +596,7 @@ document.getElementById('bind').onclick = async function () {
     return
   }
 
-  fetch('/api/webauthn/bind/bind/complete', {
+  fetch('/api/webauthn/bind/complete', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ pendingId: pid, credential: decoded }),
