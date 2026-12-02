@@ -457,7 +457,7 @@ test('登记成功 → 设备 token 存进凭据库', async () => {
 
 // ── 连接中继：begin / complete ─────────────────────────────────
 
-test('beginConnect：options 进 fragment，且是 m=get 模式', async () => {
+test('beginConnect：指向登录页，options 在 fragment 里', async () => {
   const { api, credentials } = make()
   credentials.setServer({ origin: 'https://relay.test' })
   const result = await api.beginConnect({
@@ -466,8 +466,9 @@ test('beginConnect：options 进 fragment，且是 m=get 模式', async () => {
   })
   assert.equal(result.ok, true)
   // **指向那张纯静态页**，而不是 /auth/passkey/start（那页要过中继）。
-  assert.match(result.url, /\/api\/webauthn\/bind\/page#/)
-  assert.match(result.url, /m=get/)
+  assert.match(result.url, /\/api\/webauthn\/login\/page#/)
+  // **不再有 m 参数** —— 那正是这个拆分要消掉的东西。
+  assert.equal(result.url.includes('m=get'), false, '还在用 m 参数选分支')
   assert.match(result.url, /o=/)
   // **pendingId 在 fragment 里** —— 中继看不到它。
   assert.match(result.url, /p=/)

@@ -238,7 +238,7 @@ export class AdminApi {
    *
    *     host 生成 authentication options（challenge 由 host 出）
    *         ↓ 塞进 fragment
-   *     浏览器打开中继那张**纯静态**页（#o= / #r= / #m=get）
+   *     浏览器打开中继那张**纯静态**的登录页（#o= / #r=）
    *         ↓ 用户碰钥匙，assertion 在本地完成
    *     location.replace 跳回 host（#asm= 里带 assertion）
    *         ↓
@@ -264,11 +264,13 @@ export class AdminApi {
     })
     const base = server.replace(/\/$/, '')
     const encoded = Buffer.from(JSON.stringify(options), 'utf8').toString('base64url')
-    // **一切能藏的都在 fragment 里**：pendingId、options、回调地址、模式。
-    const url = base + '/api/webauthn/bind/page#p=' + encodeURIComponent(pendingId)
+    // **一切能藏的都在 fragment 里**：pendingId、options、回调地址。
+    //
+    // 2026-12-02：不再用 `m=get` 选分支 —— 登录有自己的页面。
+    // **意图写在页面名字里**，而不是藏在 URL 参数里。
+    const url = base + '/api/webauthn/login/page#p=' + encodeURIComponent(pendingId)
       + '&o=' + encodeURIComponent(encoded)
       + '&r=' + encodeURIComponent(returnUrl)
-      + '&m=get'
     return { ok: true, url, pendingId }
   }
 
