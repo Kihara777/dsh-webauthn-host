@@ -1,8 +1,0 @@
-# dsh-passkey bundle patch.
-#
-# `name` 必须是**相对路径**：bundler 会把以 `./` 开头的名字锚在这份 patch 旁边，
-# 交给 loader 一个绝对的 `file://` URL。写裸包名会从 dsh 安装树里解析，
-# 而那棵树里没有这个包 —— 报 "Cannot find package"。
-- insert:
-    - id: passkey
-      name: './index.js'
