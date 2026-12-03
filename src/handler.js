@@ -417,9 +417,10 @@ var serverAutoLoginAvailable = false
 
 async function loadServerInfo() {
   try {
-    var res = await api('GET', 'info')
-    if (!res.ok) return
-    var info = await res.json()
+    // **api() 返回的是解析后的对象**，不是 Response ——
+    // 所以没有 res.ok / res.json()。写错了的那一版会在这里静默 return，
+    // 于是复选框永远置灰，而界面上看起来只是「中继不支持」。
+    var info = await api('GET', 'info')
     serverAutoLoginAvailable = info.autoLoginAvailable === true
   } catch (e) {
     // **查不到就是查不到** —— 保持「不支持」，不猜。

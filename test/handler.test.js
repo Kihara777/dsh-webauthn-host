@@ -319,3 +319,20 @@ test('remember 一路带进请求体', async () => {
   const html = res.captured.body
   assert.match(html, /body\.remember = extra\.remember/, '没有把勾选带进请求体')
 })
+
+test('**不用 res.ok 判断 api() 的返回值** —— 它已经是解析后的对象', async () => {
+  // 2026-12-04 踩到：`var res = await api(...)` 之后写 `if (!res.ok) return`，
+  // 而 api() 返回的是对象（没有 ok 字段）→ 永远 return →
+  // **复选框永远置灰，而界面看起来只是「中继不支持」**。
+  // 那是「静默错误」的典型：不报错，而行为错。
+  const deps = makeDeps()
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
+  const script = res.captured.body.match(/<script>([\s\S]*?)<\/script>/)[1]
+  // 直接判：loadServerInfo 里不许对 api() 的结果取 .ok
+  const fn = script.slice(script.indexOf('async function loadServerInfo'), script.indexOf('async function refresh'))
+  // **跳过注释** —— 那段注释里正写着「if (!res.ok) return」这句反例。
+  const code = fn.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
+  assert.equal(/\.ok\b/.test(code), false, 'loadServerInfo 里还在用 .ok')
+  assert.equal(/\.json\(\)/.test(code), false, 'loadServerInfo 里还在调 .json()')
+})
