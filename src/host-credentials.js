@@ -30,8 +30,9 @@
  */
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import crypto from 'node:crypto'
 
-const EMPTY = { version: 1, credentials: {}, server: null, deviceToken: null }
+const EMPTY = { version: 1, credentials: {}, server: null, deviceToken: null, hostId: null }
 
 /**
  * ## 为什么设备 token 单独存
@@ -133,6 +134,30 @@ export class HostCredentialStore {
     this.data.server = server === null ? null : { ...server, savedAt: Date.now() }
     this.#save()
     return this.data.server
+  }
+
+  /**
+   * 这台机器在中继上的**身份标识**。
+   *
+   * ## 为什么不是主机名（2026-12-03 定）
+   *
+   * `userHandle = sha256(hostId)[0..16]` —— 也就是说 **hostId 就是身份**。
+   *
+   *     用主机名   → **改一次主机名，之前绑定的所有钥匙都对不上了**
+   *     ← 而那是一次真实会发生的事（换机器名、重装、容器重建）
+   *
+   * 所以：**首次启动时随机生成一次，之后持久化**。用户看不见它，
+   * 而它稳定。
+   *
+   * 给人看的名字是另一个字段（`displayName`），那是可以随时改的。
+   */
+  getHostId() {
+    if (typeof this.data.hostId === 'string' && this.data.hostId !== '') return this.data.hostId
+    // 首次：生成并落盘。**同一个值之后永远不变**。
+    const id = 'h-' + crypto.randomBytes(12).toString('hex')
+    this.data.hostId = id
+    this.#save()
+    return id
   }
 
   /** 设备 token —— 拨号时用它申请隧道。 */

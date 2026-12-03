@@ -293,7 +293,7 @@ export function renderPanel({ hostId }) {
     + '  .ok { color:#6c6 } .bad { color:#f66 }\n'
     + '</style>\n'
     + '<h1>设备与凭据</h1>\n'
-    + '<p class="sub"><code>' + esc(hostId) + '</code></p>\n'
+    + '<p class="sub"><code id="hostName">' + esc(hostId) + '</code></p>\n'
     + '<div id="serverBlock"></div>\n'
     + '<div id="connectBlock"></div>\n'
     + '<div id="bindBlock" hidden><p><button id="bind">绑定一把新的安全密钥</button></p></div>\n'
@@ -506,6 +506,19 @@ function renderServer(current) {
  */
 var connectBlock = document.getElementById('connectBlock')
 
+/**
+ * 默认的显示名 —— 取 host 自己的主机名。
+ *
+ * 它是**给人看的**，与 hostId（身份）无关。
+ * 取不到就退回一个能认的字，别退回「新设备」那种什么也不说的。
+ */
+function hostNameForLabel() {
+  var host = document.getElementById('hostName')
+  var text = host ? host.textContent : ''
+  text = (text || '').trim()
+  return text || '这台机器'
+}
+
 function renderConnect(status) {
   connectBlock.innerHTML = ''
   var p = document.createElement('p')
@@ -608,7 +621,9 @@ document.getElementById('bind').onclick = async function () {
   try {
     // 服务器地址已经记在 host 那边了（见上面的 renderServer），
     // 这里不再传 —— **单一来源**，避免「面板显示的」和「实际用的」不一致。
-    var body = { returnUrl: location.href.split('?')[0], label: '新设备' }
+    // **默认 label 用主机名** —— 用户看得见的那一行该说明这是哪台机器。
+// 而它只是显示名，与 hostId（身份）无关，用户随时可改。
+var body = { returnUrl: location.href.split('?')[0], label: hostNameForLabel() }
     // **首次绑定走匿名入口**（那时还没有设备，不可能已登录）。
     var res = await fetch('/api/webauthn/bind/begin', {
       method: 'POST',

@@ -138,3 +138,21 @@ test('文件权限是 0600 —— 里面是公钥，但不是公开信息', asyn
   const { mode } = statSync(path)
   assert.equal(mode & 0o777, 0o600)
 })
+
+test('**hostId 首次生成后稳定** —— 它是身份，不能漂', () => {
+  // `userHandle = sha256(hostId)[:16]`，所以 hostId 就是身份。
+  // 用主机名的话，改一次名就会让之前绑定的所有钥匙对不上。
+  const dir = mkdtempSync(join(tmpdir(), 'hid-'))
+  const path = join(dir, 'creds.json')
+  const first = new HostCredentialStore(path).getHostId()
+  const again = new HostCredentialStore(path).getHostId()
+  assert.equal(first, again, '重读之后 hostId 变了 —— 那会断掉所有已绑定的钥匙')
+  assert.match(first, /^h-[0-9a-f]{24}$/, '形态不对')
+})
+
+test('hostId 不是占位值', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hid-'))
+  const id = new HostCredentialStore(join(dir, 'creds.json')).getHostId()
+  // 「dev-host」曾经是默认值，而它会被写进钥匙的 userName —— 那是身份。
+  assert.notEqual(id, 'dev-host')
+})

@@ -57,7 +57,14 @@ export function apply(ctx, config = {}) {
 
   const rpID = config.rpID ?? 'localhost'
   const origin = config.origin ?? 'http://localhost:8625'
-  const hostId = config.hostId ?? 'dev-host'
+  // ## hostId 从凭据库来（2026-12-03）
+  //
+  // 原来这里是 `config.hostId ?? 'dev-host'` —— **一个占位默认值**，
+  // 而它会被写进钥匙的 userName，也就是**身份**。
+  //
+  // 现在：首次启动随机生成一次、持久化。见 HostCredentialStore.getHostId()。
+  // 显式配置仍然优先（迁移或特殊部署需要时）。
+  const hostId = config.hostId ?? credentials.getHostId()
   const storePath = config.storePath ?? './data/passkey-credentials.json'
 
   const credentials = new HostCredentialStore(storePath)
