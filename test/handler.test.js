@@ -289,3 +289,33 @@ test('清 hash 在发请求之前 —— 失败也不留那条 URL', async () =>
   // **顺序有意义**：先清再发，请求失败时那条带 attestation 的 URL 也不在了。
   assert.ok(clearAt > 0 && fetchAt > 0 && clearAt < fetchAt, '清 hash 应当在发请求之前')
 })
+
+test('**自动登录复选框：中继不支持时置灰**', async () => {
+  // 让用户勾一个存不住的东西，是界面在说谎。
+  const deps = makeDeps()
+  // 中继说不支持
+  deps.admin = { ...deps.admin, relayAutoLoginAvailable: async () => false }
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
+  const html = res.captured.body
+  assert.match(html, /serverAutoLoginAvailable/, '面板没有读这个开关')
+  assert.match(html, /box\.disabled = !serverAutoLoginAvailable/, '没有置灰逻辑')
+})
+
+test('**勾了却没存住要说出来**', async () => {
+  const deps = makeDeps()
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
+  const html = res.captured.body
+  // 那是「看起来生效了，实际没有」的最坏失败形态。
+  assert.match(html, /sessionPersisted === false/, '没有检查存储结论')
+  assert.match(html, /自动登录没有生效/, '没有把那句话说出来')
+})
+
+test('remember 一路带进请求体', async () => {
+  const deps = makeDeps()
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
+  const html = res.captured.body
+  assert.match(html, /body\.remember = extra\.remember/, '没有把勾选带进请求体')
+})

@@ -214,6 +214,12 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
       return json(res, result.ok ? 200 : 400, result)
     }
 
+    if (method === 'GET' && path === '/info') {
+      // **由 host 去问中继** —— 面板跨源直接问会被浏览器拦。
+      // 而中继那条端点是匿名只读的，不涉及任何凭据。
+      const autoLoginAvailable = await deps.admin.relayAutoLoginAvailable()
+      return json(res, 200, { ok: true, autoLoginAvailable })
+    }
     if (method === 'GET' && path === '/devices') {
       return json(res, 200, { ok: true, devices: deps.admin.list() })
     }
@@ -231,7 +237,7 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
       if (typeof credentialId !== 'string') return json(res, 400, { ok: false, code: 'INVALID_MESSAGE' })
       const result = path === '/revoke' ? deps.admin.revoke(credentialId)
         : path === '/disconnect' ? deps.admin.disconnect(credentialId)
-          : path === '/activate' ? await deps.admin.activate(credentialId)
+          : path === '/activate' ? await deps.admin.activate(credentialId, { remember: body.remember === true })
             : deps.admin.rename(credentialId, body.name)
       // **409 而不是 500**：状态不允许不是服务器出错。
       return json(res, result.ok ? 200 : 409, result)
@@ -336,7 +342,29 @@ function row(item) {
   if (item.action === 'activate') {
     // **待激活的排在前面、按钮是「启用」** —— 它是绑定的最后一道人工闸。
     btn.textContent = '启用'
-    btn.onclick = () => act(btn, 'activate', item)
+    // ## 「自动登录」复选框（2026-12-03）
+    //
+    // 它决定中继**存不存**这次会话：
+    //
+    //     不勾   会话只在内存 —— 重启后退回「登录过期」
+    //     勾     写进中继的持久层 —— 重启后自动回来
+    //
+    // **而能不能勾，取决于这台中继支不支持**（'/api/webauthn/info' 的
+    // 'autoLoginAvailable'）。不支持时置灰并说明 ——
+    // 让用户勾一个存不住的东西，是界面在说谎。
+    var remember = document.createElement('label')
+    remember.style.cssText = 'margin-left:.6rem;font-size:.9rem;color:#aaa;cursor:pointer'
+    var box = document.createElement('input')
+    box.type = 'checkbox'
+    box.disabled = !serverAutoLoginAvailable
+    box.style.marginRight = '.3rem'
+    remember.appendChild(box)
+    remember.appendChild(document.createTextNode('自动登录'))
+    if (!serverAutoLoginAvailable) {
+      remember.title = '这台中继不保存会话，勾了也不会留住'
+      remember.style.cursor = 'default'
+    }
+    btn.onclick = () => act(btn, 'activate', item, { remember: box.checked })
   } else if (item.action === 'disconnect') {
     btn.textContent = '断开'
     btn.onclick = () => act(btn, 'disconnect', item)
@@ -349,15 +377,25 @@ function row(item) {
   return li
 }
 
-async function act(btn, action, item) {
+async function act(btn, action, item, extra) {
   if (action === 'revoke' && !confirm('作废「' + (item.name || '未命名设备') + '」？\n\n'
     + '这把钥匙从此连不上这台机器。完成了会告诉你该去钥匙里删哪一条。')) return
   btn.disabled = true
   try {
-    const result = await api('POST', action, { credentialId: item.credentialId })
+    var body = { credentialId: item.credentialId }
+    // **用户勾的选择一路带到请求体里** —— 中途丢掉等于没勾。
+    if (extra && extra.remember !== undefined) body.remember = extra.remember
+    const result = await api('POST', action, body)
     if (action === 'revoke' && result.revocation) log('✔ 已作废。' + result.revocation.hint, 'ok')
     else if (action === 'disconnect') log('✔ 已断开。', 'ok')
-    else if (action === 'activate') log('✔ 已启用，这台设备现在可以连接了。', 'ok')
+    else if (action === 'activate') {
+      log('✔ 已启用，这台设备现在可以连接了。', 'ok')
+      // **勾了却没存住要说出来** —— 否则用户以为自动登录生效了，
+      // 而重启后一切照旧丢失。那是最坏的一种失败：看起来生效，实际没有。
+      if (extra && extra.remember === true && result.sessionPersisted === false) {
+        log('⚠️  这台中继不保存会话，自动登录没有生效 —— 重启后需要重新启用。', 'bad')
+      }
+    }
     else log('✔ 完成。', 'ok')
     await refresh()
   } catch (e) {
@@ -367,7 +405,32 @@ async function act(btn, action, item) {
   }
 }
 
+/**
+ * 这台中继支不支持「自动登录」—— **从它自己报的 info 取**。
+ *
+ * 而 info 的答案与中继自己的判断同源（relaySessions.capabilities()），
+ * 所以面板不会承诺中继做不到的事。
+ *
+ * 取不到时保守地当作「不支持」：**让它置灰，而不是让它勾了没效果。**
+ */
+var serverAutoLoginAvailable = false
+
+async function loadServerInfo() {
+  try {
+    var res = await api('GET', 'info')
+    if (!res.ok) return
+    var info = await res.json()
+    serverAutoLoginAvailable = info.autoLoginAvailable === true
+  } catch (e) {
+    // **查不到就是查不到** —— 保持「不支持」，不猜。
+    serverAutoLoginAvailable = false
+  }
+}
+
 async function refresh() {
+  // **先问中继支不支持自动登录**，再渲染列表 ——
+  // 顺序反了的话复选框会先按「不支持」画出来，然后不更新。
+  await loadServerInfo()
   const data = await api('GET', 'devices')
   listEl.innerHTML = ''
   if (data.devices.length === 0) {

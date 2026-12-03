@@ -173,7 +173,7 @@ export class AdminApi {
    * 但挡不住「有人在正确时间点抢先完成」—— 而这一步挡得住，
    * 因为它要求有人在**这台机器上**点一下。
    */
-  async activate(credentialId, { relayLogin } = {}) {
+  async activate(credentialId, { relayLogin, remember = false } = {}) {
     const entry = this.credentials.get(credentialId)
     if (entry === undefined) return { ok: false, code: 'UNKNOWN_CREDENTIAL' }
 
@@ -188,7 +188,7 @@ export class AdminApi {
     // **不给就等于跳过中继**（测试与离线场景）。
     let relay = { ok: true, skipped: true }
     if (relayLogin !== undefined) {
-      relay = await relayLogin(entry)
+      relay = await relayLogin(entry, { remember })
       if (!relay.ok) {
         // **本地状态一个字不改** —— 保持 pending，让用户重试。
         return { ok: false, code: relay.code ?? 'RELAY_LOGIN_FAILED' }
@@ -197,7 +197,14 @@ export class AdminApi {
 
     const result = this.credentials.activate(credentialId)
     if (!result.ok) return result
-    return { ok: true, credentialId, status: 'active', relay }
+    return {
+      ok: true,
+      credentialId,
+      status: 'active',
+      relay,
+      // **把「到底存下来没有」带出去** —— 面板要在勾了却没存住时说一句。
+      ...(relay?.sessionPersisted === undefined ? {} : { sessionPersisted: relay.sessionPersisted }),
+    }
   }
 
   /** 当前记住的中继（可能是 null —— 那表示还没设过）。 */
@@ -342,6 +349,34 @@ export class AdminApi {
     const reg = await this.relayRegister({ relayToken: accountToken, hostId, identityKey, remember })
     if (!reg.ok) return reg
     return { ok: true, userHandle: grant.userHandle, sessionPersisted: reg.sessionPersisted === true }
+  }
+
+  /**
+   * 问中继「你支不支持自动登录」。
+   *
+   * ## 为什么由 host 转一手
+   *
+   * 面板跑在 host 的页面上（harukax.lan），而中继在 dsh.g41.moe ——
+   * **跨源请求会被浏览器拦**（中继没开 CORS，也不该开）。
+   *
+   * 所以面板问 host，host 带着服务端身份去问中继。**中继那边它是匿名的只读端点。**
+   *
+   * ## 取不到就是「不支持」
+   *
+   * 宁可把复选框置灰，也不要让它勾了没效果 ——
+   * 那比「功能不可用」更糟，因为用户以为它生效了。
+   */
+  async relayAutoLoginAvailable() {
+    const server = this.credentials.getServer()?.origin
+    if (server === undefined) return false
+    try {
+      const res = await fetch(server.replace(/\/$/, '') + '/api/webauthn/info')
+      if (!res.ok) return false
+      const info = await res.json()
+      return info.autoLoginAvailable === true
+    } catch {
+      return false
+    }
   }
 
   /**
