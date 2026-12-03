@@ -147,7 +147,7 @@ test('**hostId 首次生成后稳定** —— 它是身份，不能漂', () => {
   const first = new HostCredentialStore(path).getHostId()
   const again = new HostCredentialStore(path).getHostId()
   assert.equal(first, again, '重读之后 hostId 变了 —— 那会断掉所有已绑定的钥匙')
-  assert.match(first, /^h-[0-9a-f]{24}$/, '形态不对')
+  assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, '不是 UUID')
 })
 
 test('hostId 不是占位值', () => {

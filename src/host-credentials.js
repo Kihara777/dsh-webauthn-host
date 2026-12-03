@@ -154,7 +154,8 @@ export class HostCredentialStore {
   getHostId() {
     if (typeof this.data.hostId === 'string' && this.data.hostId !== '') return this.data.hostId
     // 首次：生成并落盘。**同一个值之后永远不变**。
-    const id = 'h-' + crypto.randomBytes(12).toString('hex')
+    // **UUID**：随处可见的形态，别的系统认它，人也容易复制粘贴。
+    const id = crypto.randomUUID()
     this.data.hostId = id
     this.#save()
     return id
