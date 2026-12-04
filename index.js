@@ -64,10 +64,13 @@ export function apply(ctx, config = {}) {
   //
   // 现在：首次启动随机生成一次、持久化。见 HostCredentialStore.getHostId()。
   // 显式配置仍然优先（迁移或特殊部署需要时）。
-  const hostId = config.hostId ?? credentials.getHostId()
   const storePath = config.storePath ?? './data/passkey-credentials.json'
-
+  // **先建凭据库，再取 hostId** —— 它从里面读。
+  // 顺序反了是 `Cannot access 'credentials' before initialization`，
+  // 而那个错误由 dsh 的 loader 记在日志里，**插件整块不加载**，
+  // 表现是「页面 404」——看起来像路由问题。
   const credentials = new HostCredentialStore(storePath)
+  const hostId = config.hostId ?? credentials.getHostId()
   const activeCredentials = new ActiveCredentials()
   const passkey = new PasskeyService({ rpID, origin, rpName: config.rpName ?? 'DSH Remote' })
   const sessions = new BindingSessions()

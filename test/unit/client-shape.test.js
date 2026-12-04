@@ -83,3 +83,18 @@ test('**入口打开的是现有路径** —— 改了路由就必须一起改�
   // **旧路径不该还留着** —— 留着就说明有一处没跟上
   assert.equal(client.includes('/api/passkey'), false, 'client.js 里还有旧路径')
 })
+
+test('**凭据库要在 hostId 之前建** —— 顺序反了插件整块不加载', () => {
+  // 2026-12-04 实机踩到：`const hostId = … credentials.getHostId()` 写在
+  // `const credentials = new HostCredentialStore(...)` 之前 →
+  // `Cannot access 'credentials' before initialization`。
+  //
+  // **那个错误由 dsh 的 loader 记在日志里，插件整块不加载**，
+  // 而表现是「页面 404」——看起来像路由问题，查了两小时。
+  const src = readFileSync(new URL('../../index.js', import.meta.url), 'utf8')
+  const credAt = src.indexOf('const credentials = new HostCredentialStore')
+  const hostAt = src.indexOf('credentials.getHostId()')
+  assert.ok(credAt > 0, '没找到凭据库的声明')
+  assert.ok(hostAt > 0, '没找到 getHostId 调用')
+  assert.ok(credAt < hostAt, 'hostId 在凭据库之前取 —— 会 ReferenceError')
+})
