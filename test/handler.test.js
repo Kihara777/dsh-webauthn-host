@@ -496,3 +496,18 @@ test('**没有记录中继的凭据不给连接按钮，而是明说连不上**'
     assert.match(html, /请作废后重新绑定/, '没有说明该怎么办')
   })
 })
+
+test('**绑定会话里要存中继地址** —— 否则 put 时取到 undefined', () => {
+  // 2026-12-06 实机：新绑定的凭据照样显示「(未记录中继)」。
+  //
+  // 上一版在 put() 里写了 `serverOrigin: session.server`，
+  // 而 **session 里从来没存过 server** —— 「写了但不生效」。
+  const src = readFileSync(new URL('../src/bind-api.js', import.meta.url), 'utf8')
+  const at = src.indexOf('const session = this.sessions.create({')
+  assert.ok(at > 0, '没找到会话创建')
+  const block = src.slice(at, at + 600)
+  assert.match(block, /server: base/, '会话里没有存中继地址')
+  // 而 put 要真的从会话里取
+  const putAt = src.indexOf('this.credentials.put({')
+  assert.match(src.slice(putAt, putAt + 700), /serverOrigin: session\.server/, 'put 没有写 serverOrigin')
+})

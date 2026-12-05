@@ -165,6 +165,14 @@ export class BindApi {
       label,
       challenge: options.challenge,
       requiresAuthorization: !isFirstBind,
+      // ## **这次绑定用的中继地址要存进会话**（2026-12-06 修）
+      //
+      // 上一版我在 `put()` 里写了 `serverOrigin: session.server`，
+      // 而 session 里**从来没存过 server** —— 于是那个字段一直是 undefined，
+      // 新绑定照样显示「(未记录中继)」。
+      //
+      // 一个「写了但不生效」的修复：症状没变，而代码看起来是对的。
+      server: base,
     })
     // userHandle 要留着 —— complete 时校验用。
     session.userHandle = userHandle

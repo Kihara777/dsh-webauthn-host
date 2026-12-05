@@ -449,9 +449,10 @@ function row(item) {
       // **表现是"点了没反应"**，那是最难查的一种。
       //
       // 所以明说：这条连不上，作废重绑。
-      var warn = document.createElement('span')
+      // **换行显示**（她说的）：按钮后面接一段长文字挤在一行不好读。
+      var warn = document.createElement('div')
       warn.className = 'meta'
-      warn.style.cssText = 'margin-left:.5rem;color:#fc6'
+      warn.style.cssText = 'flex-basis:100%;margin-top:.4rem;color:#fc6'
       warn.textContent = '这条没有记录中继，连不上 —— 请作废后重新绑定'
       li.appendChild(warn)
     }
@@ -897,7 +898,9 @@ var lastVerifiedServer = ''
 document.getElementById('bind').onclick = function () {
   // **先问地址**，验证通过才进入碰钥匙那一步。
   // 预填上一次验证过的地址（它就是为这个才留着的）。
-  openBindDialog(lastVerifiedServer || '')
+  // **不默认填地址**（她说的）：默认提供会让人以为那是"对的"。
+  // 而最近用过的列表放在输入框下面，点一下才填 —— 那是「选」，不是「替你决定」。
+  openBindDialog('')
 }
 
 async function startBind(server) {
