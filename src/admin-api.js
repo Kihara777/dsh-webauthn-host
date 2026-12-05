@@ -292,7 +292,17 @@ export class AdminApi {
     if (entry.status !== 'active') {
       return { ok: false, code: 'CREDENTIAL_PENDING', credentialId: entry.credentialId }
     }
-    const server = entry.serverOrigin ?? undefined
+    // ## 老凭据的出路（2026-12-05）
+    //
+    // 「地址随凭据走」是 12-05 才定的，在那之前绑定的凭据没有 `serverOrigin`。
+    // 而它们本来是有中继的 —— 地址记在那一格「上次验证过的」里。
+    //
+    // 所以：**凭据上没有地址时，退回那一格。**
+    // 而那只对老凭据发生一次 —— 新的绑定一定带着自己的地址。
+    //
+    // 这不算把地址重新变回"全局默认值"：新凭据永远走自己的那份，
+    // 只有历史凭据才落到这条兜底上。
+    const server = entry.serverOrigin ?? this.credentials.getServer()?.origin ?? undefined
     if (server === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
     if (!isAllowedReturnUrl(returnUrl, requestOrigin)) {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }

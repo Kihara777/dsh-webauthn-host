@@ -690,3 +690,25 @@ test('一把可用的都没有 —— 说"没有可用的钥匙"', async () => {
   })
   assert.equal(result.code, 'NO_ACTIVE_CREDENTIAL')
 })
+
+test('**老凭据没有地址时，退回「上次验证过的」**', () => {
+  // 「地址随凭据走」是 2026-12-05 才定的，在那之前绑定的凭据没有 serverOrigin。
+  // 而它们本来是有中继的 —— 地址记在那一格里。
+  //
+  // **这不算把地址变回全局默认值**：新凭据永远走自己的那份，
+  // 只有历史凭据才落到这条兜底上。
+  const { api, credentials } = make()
+  credentials.put({
+    credentialId: 'old', publicKey: 'pk', hostId: 'h', userName: 'u',
+    status: 'active', // **没有 serverOrigin** —— 就是老凭据的样子
+  })
+  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
+  return api.beginConnect({
+    returnUrl: 'http://localhost:8625/api/webauthn/panel',
+    requestOrigin: 'http://localhost:8625',
+    credentialId: 'old',
+  }).then((result) => {
+    assert.equal(result.ok, true, `失败：${result.code}`)
+    assert.match(result.url, /relay\.test/)
+  })
+})
