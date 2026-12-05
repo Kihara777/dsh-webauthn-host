@@ -334,15 +334,18 @@ export function renderPanel({ hostId, pageKind = 'host' }) {
     + '  .ok { color:#6c6 } .bad { color:#f66 }\n'
     + '</style>\n'
     + '<h1>设备与凭据</h1>\n'
-    + '<p class="sub"><code id="hostName">' + esc(hostId) + '</code></p>\n'
+
 
     + '<div id="bindBlock" hidden><p><button id="bind">绑定一把新的安全密钥</button></p></div>\n'
     + '<ul id="list"></ul>\n'
+    + '<hr>\n'
+    + '<div id="identityBlock"></div>\n'
     + '<pre id="out">就绪。</pre>\n'
     + '<script>\n'
     // **这一页是谁** —— host 页面还是经中继转发的 client 页面。
     // 脚本据此决定露不露出「危险动作」。
     + 'var PAGE_KIND = ' + JSON.stringify(pageKind) + ';\n'
+    + 'var HOST_ID = ' + JSON.stringify(hostId) + ';\n'
     + PANEL_SCRIPT
     + '</script>\n'
 }
@@ -723,6 +726,132 @@ function showWaiting() {
     bindBlock.appendChild(tip)
   }
 }
+
+/**
+ * 底部那块：这台机器的 hostId + 「重新生成」。
+ *
+ * ## 为什么在底部
+ *
+ * 它是**这台机器的身份**，而动它会作废所有已绑定的钥匙。
+ * 平时不需要看，需要看的时候在最后 —— 而危险按钮更该在那儿。
+ *
+ * ## 只在 host 页面上出现
+ *
+ * 'PAGE_KIND === 'client'' 时（经中继转发的页面）**整块按钮都不渲染**。
+ * 而那只是第一层 —— 服务端也会拒（见 /identity/regenerate）。
+ */
+function renderIdentity() {
+  var block = document.getElementById('identityBlock')
+  if (block === null) return
+  block.innerHTML = ''
+
+  var row = document.createElement('p')
+  row.className = 'meta'
+  row.appendChild(document.createTextNode('这台机器的身份：'))
+  var code = document.createElement('code')
+  code.id = 'hostName'
+  code.textContent = (typeof HOST_ID === 'string' && HOST_ID !== '') ? HOST_ID : '（未生成）'
+  row.appendChild(code)
+  block.appendChild(row)
+
+  // **客户端页面上不出现这个按钮。**
+  if (PAGE_KIND !== 'host') {
+    var note = document.createElement('p')
+    note.className = 'meta'
+    note.textContent = '换身份只能在直连这台机器的面板上操作。'
+    block.appendChild(note)
+    return
+  }
+
+  var btn = document.createElement('button')
+  btn.className = 'danger'
+  btn.textContent = '重新生成身份'
+  btn.onclick = function () { openRegenerateDialog() }
+  var wrap = document.createElement('p')
+  wrap.appendChild(btn)
+  block.appendChild(wrap)
+}
+
+/**
+ * 换身份的确认浮窗。
+ *
+ * ## 它说什么
+ *
+ * 这动作会：撤销中继上的登记 → 作废本地所有钥匙 → 换一个新身份。
+ * **而它不需要用户碰钥匙** —— 弹窗只是说明「正在执行」，不是要授权。
+ */
+function openRegenerateDialog() {
+  var wrap = document.createElement('div')
+  wrap.id = 'regenDialog'
+  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);'
+    + 'display:flex;align-items:center;justify-content:center;z-index:999'
+
+  var box = document.createElement('div')
+  box.style.cssText = 'background:#1b1b1b;border:1px solid #333;border-radius:.6rem;'
+    + 'padding:1.2rem;width:min(30rem,92vw)'
+
+  var title = document.createElement('div')
+  title.textContent = '重新生成身份？'
+  title.style.cssText = 'font-weight:500;margin-bottom:.4rem'
+
+  var body = document.createElement('div')
+  body.className = 'meta'
+  body.style.lineHeight = '1.6'
+  body.textContent = '这会撤掉中继上的登记、作废这里所有已绑定的钥匙，'
+    + '并换一个新的身份。之后要重新绑定才能连接 —— '
+    + '旧的那几条钥匙记录请在钥匙管理器里删掉。'
+
+  var status = document.createElement('div')
+  status.className = 'meta'
+  status.style.cssText = 'margin:.7rem 0;min-height:1.2rem'
+
+  var go = document.createElement('button')
+  go.className = 'danger'
+  go.textContent = '重新生成'
+
+  var cancel = document.createElement('button')
+  cancel.textContent = '取消'
+  cancel.style.marginLeft = '.5rem'
+
+  go.onclick = async function () {
+    go.disabled = true
+    cancel.disabled = true
+    status.style.color = '#fc6'
+    status.textContent = '正在撤销中继登记并重新生成身份…'
+    try {
+      var result = await api('POST', 'identity/regenerate', {})
+      status.style.color = '#8c8'
+      var revoked = result.revoked && result.revoked.length ? result.revoked.length : 0
+      var failed = result.failed && result.failed.length ? result.failed.length : 0
+      status.textContent = '✔ 已换新身份。撤销了 ' + revoked + ' 条登记'
+        + (failed > 0
+          // **撤不掉的照实说** —— 它会在中继上留作无效凭据，登录过期后自删。
+          ? '，' + failed + ' 条没撤掉（中继上会留作无效凭据，登录过期后自删）'
+          : '') + '。'
+      document.getElementById('hostName').textContent = result.hostId
+      setTimeout(function () { wrap.remove(); refresh() }, 1800)
+    } catch (e) {
+      status.style.color = '#f66'
+      status.textContent = '✘ ' + e.message
+      go.disabled = false
+      cancel.disabled = false
+    }
+  }
+  cancel.onclick = function () { wrap.remove() }
+
+  var row = document.createElement('div')
+  row.appendChild(go)
+  row.appendChild(cancel)
+
+  box.appendChild(title)
+  box.appendChild(body)
+  box.appendChild(status)
+  box.appendChild(row)
+  wrap.appendChild(box)
+  document.body.appendChild(wrap)
+}
+
+renderIdentity()
 
 // 上一次验证过的地址 —— **只用于预填**，不参与任何绑定决策。
 var lastVerifiedServer = ''

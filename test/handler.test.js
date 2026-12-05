@@ -403,3 +403,25 @@ test('面板知道自己是什么页面', () => {
   assert.match(src, /pageKind: isClientPage\(req\) \? 'client' : 'host'/, '面板没有按来源区分')
   assert.match(src, /PAGE_KIND/, '没有把身份交给页面脚本')
 })
+
+test('**hostId 在底部，与「重新生成」同一块**', () => {
+  // 2026-12-05 她定的：「底部是个好主意，但同时 hostId 的显示也要挪过去」
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    assert.match(html, /function renderIdentity/, '没有身份块')
+    // 客户端页面上不渲染按钮
+    assert.match(html, /PAGE_KIND !== 'host'/, '没有按页面身份隐藏按钮')
+    // 浮窗说明会作废钥匙，但不要求授权
+    assert.match(html, /重新生成身份？/, '没有确认浮窗')
+  })
+})
+
+test('**String.raw 里不许有反引号** —— 它会提前闭包整段模板', () => {
+  // 今天踩了六次，每次报错都指向一句中文，看着完全不像这个问题。
+  const src = readFileSync(new URL('../src/handler.js', import.meta.url), 'utf8')
+  const m = /const PANEL_SCRIPT = String\.raw`([\s\S]*?)\n`/.exec(src)
+  assert.ok(m !== null, '没找到 PANEL_SCRIPT')
+  assert.equal(m[1].includes('`'), false, '面板脚本里有反引号 —— 会提前闭包')
+})
