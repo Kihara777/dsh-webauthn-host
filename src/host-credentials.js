@@ -78,7 +78,7 @@ export class HostCredentialStore {
   }
 
   /** 绑定时调用。**同一 credentialId 重复绑定不报错，而是覆盖** —— 那是「更新凭据」。 */
-  put({ credentialId, publicKey, counter = 0, name, hostId, userName, status, transports }) {
+  put({ credentialId, publicKey, counter = 0, name, hostId, userName, status, transports, serverOrigin }) {
     const existing = this.data.credentials[credentialId]
     this.data.credentials[credentialId] = {
       credentialId,
@@ -86,6 +86,15 @@ export class HostCredentialStore {
       counter,
       name: name ?? existing?.name ?? '未命名设备',
       hostId,
+      // ## 每把钥匙记住它绑定的那台中继（2026-12-05 她定的）
+      //
+      // 中继地址不是「全局默认值」，而是**每把钥匙各自的属性** ——
+      // 绑定时就定下来，之后不可改：
+      //
+      //     改地址就等于换身份，而那把钥匙里的凭据仍属于旧的那台
+      //
+      // 所以地址跟着凭据走。`null` 表示历史凭据（迁移期）。
+      serverOrigin: serverOrigin ?? existing?.serverOrigin ?? null,
       boundAt: existing?.boundAt ?? Date.now(),
       // **新绑定一律是 pending**（2026-11-28 她定的第三层防护）。
       //
@@ -130,7 +139,18 @@ export class HostCredentialStore {
    * **没有默认值** —— 用哪台是用户的选择，不该由插件替他假定。
    * 存下来的地址会常驻在面板上，可随时改。
    */
-  setServer(server) {
+  /**
+   * 记下「最近一次验证通过的中继地址」。
+   *
+   * ## 它不再是「默认地址」（2026-12-05 她定的）
+   *
+   * 原来的语义是「用户设了哪台中继」—— 一份**全局默认值**。
+   * 而中继地址其实是**每把钥匙各自的属性**（见 put 的 serverOrigin）。
+   *
+   * 现在这一格只剩一个用途：**下次添加钥匙时，预填上一次用过的地址**。
+   * **它不参与任何绑定决策** —— 绑定用哪台，由调用方显式传入。
+   */
+  setLastVerifiedServer(server) {
     this.data.server = server === null ? null : { ...server, savedAt: Date.now() }
     this.#save()
     return this.data.server

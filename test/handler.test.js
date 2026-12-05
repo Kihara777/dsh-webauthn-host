@@ -98,7 +98,7 @@ test('回环：外部地址不算', () => {
 
 test('匿名入口：非回环也能发起绑定 —— 兜底改成了「待激活」', async () => {
   const deps = makeDeps()
-  deps.admin.saveServer('https://relay.test')
+  deps.admin.rememberVerifiedServer('https://relay.test')
   const result = await run(deps, {
     method: 'POST', url: '/api/webauthn/bind/begin',
     // **returnUrl 要与请求同源**（判据改过了）。

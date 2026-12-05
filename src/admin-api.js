@@ -458,8 +458,21 @@ export class AdminApi {
     }
   }
 
-  saveServer(server) {
-    this.credentials.setServer({ origin: server })
+  /**
+   * 记下「最近一次验证通过的中继地址」。
+   *
+   * ## 语义变了（2026-12-05 她定的）
+   *
+   * 原来它是「设置里那台中继」—— 一份全局默认值，**而它构成了两个问题**：
+   *
+   *     没有钥匙时也能看见「连接中继」
+   *     换一次地址，之前绑定的钥匙就全错位
+   *
+   * 现在：地址是**每把钥匙各自的属性**（绑定时定下）。这一格只剩
+   * 「下次添加钥匙时预填」这个用途，**不参与任何绑定决策**。
+   */
+  rememberVerifiedServer(server) {
+    this.credentials.setLastVerifiedServer({ origin: server })
     return { ok: true, server }
   }
 

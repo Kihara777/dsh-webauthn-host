@@ -201,7 +201,7 @@ test('**没设过服务器就不许绑** —— 插件不替用户假定任何�
 
 test('设过服务器之后用记住的那台', async () => {
   const { api } = make()
-  api.saveServer('https://relay.test')
+  api.rememberVerifiedServer('https://relay.test')
   const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin', requestOrigin: 'http://localhost:8625' })
   assert.equal(result.ok, true)
   assert.match(result.redirectUrl, /^https:\/\/relay\.test\/api\/webauthn\/bind\/page/)
@@ -290,7 +290,7 @@ test('保存后 currentServer 读得到，重启也还在', async () => {
   const path = join(dir, 'creds.json')
   const creds = new HostCredentialStore(path)
   const api = new AdminApi({ credentials: creds, activeCredentials: new ActiveCredentials(), hostId: HOST_ID })
-  api.saveServer('https://relay.test')
+  api.rememberVerifiedServer('https://relay.test')
   assert.equal(api.currentServer().origin, 'https://relay.test')
   // **落盘**：重启后还在，否则用户每次开机都要重设。
   const reloaded = new HostCredentialStore(path)
@@ -306,7 +306,7 @@ test('没设过服务器时 currentServer 是 null', () => {
 
 test('returnUrl 与请求同源时放行 —— 局域网域名也行了', async () => {
   const { api } = make()
-  api.saveServer('https://relay.test')
+  api.rememberVerifiedServer('https://relay.test')
   // 用户在手机上用 harukax.lan 打开面板，跳回同一个地址就该允许。
   const result = await api.startBinding({
     returnUrl: 'http://harukax.lan:8625/api/webauthn/panel',
@@ -317,7 +317,7 @@ test('returnUrl 与请求同源时放行 —— 局域网域名也行了', async
 
 test('returnUrl 指向别处时拒 —— 那才是开放重定向', async () => {
   const { api } = make()
-  api.saveServer('https://relay.test')
+  api.rememberVerifiedServer('https://relay.test')
   const result = await api.startBinding({
     returnUrl: 'https://evil.example/steal',
     requestOrigin: 'http://harukax.lan:8625',
@@ -328,7 +328,7 @@ test('returnUrl 指向别处时拒 —— 那才是开放重定向', async () =>
 
 test('同主机不同端口也算不同源', async () => {
   const { api } = make()
-  api.saveServer('https://relay.test')
+  api.rememberVerifiedServer('https://relay.test')
   const result = await api.startBinding({
     returnUrl: 'http://harukax.lan:9999/x',
     requestOrigin: 'http://harukax.lan:8625',
@@ -338,7 +338,7 @@ test('同主机不同端口也算不同源', async () => {
 
 test('没有 requestOrigin 时一律拒 —— 没有可比的基准', async () => {
   const { api } = make()
-  api.saveServer('https://relay.test')
+  api.rememberVerifiedServer('https://relay.test')
   const result = await api.startBinding({ returnUrl: 'http://localhost:8625/admin' })
   assert.equal(result.code, 'RETURN_URL_NOT_ALLOWED')
 })
@@ -348,7 +348,7 @@ test('rp.id 用中继域名的 hostname，不是面板的域名', async () => {
   // 而 options.rp.id 用了配置里的 harukax.lan —— 浏览器直接
   // "not a registrable domain suffix"。
   const { api } = make()
-  api.saveServer('https://dsh.g41.moe')
+  api.rememberVerifiedServer('https://dsh.g41.moe')
   const result = await api.startBinding({
     returnUrl: 'http://harukax.lan:8625/api/webauthn/panel',
     requestOrigin: 'http://harukax.lan:8625',
@@ -362,7 +362,7 @@ test('expectedOrigin 也从中继地址取 —— 与 rp.id 同源', async () =>
   // 2026-11-28 第二次踩：只改了 rp.id，没改 expectedOrigin，
   // 于是钥匙里存下了记录而 host 验不过（VERIFICATION_FAILED）。
   const { api } = make()
-  api.saveServer('https://dsh.g41.moe')
+  api.rememberVerifiedServer('https://dsh.g41.moe')
   let seen = null
   api.bindApi.passkey = {
     async beginRegistration({ rpID, origin }) {
@@ -383,7 +383,7 @@ test('excludeCredentials 来自 host 凭据库，不是 PasskeyService 的内存
   // 2026-11-28：原来读 this.credentials（进程重启就空），
   // 于是同一把钥匙能被反复注册 —— 而设计明确说要排除。
   const { api, credentials } = make()
-  api.saveServer('https://dsh.g41.moe')
+  api.rememberVerifiedServer('https://dsh.g41.moe')
   credentials.put({ credentialId: 'already-bound', publicKey: 'pk', hostId: HOST_ID, userName: HOST_ID, transports: ['usb'] })
 
   let seen = null
@@ -431,7 +431,7 @@ test('没有记住中继地址 → SERVER_NOT_SET', async () => {
 
 test('中继的 403 原样带回来 —— 「密码登录说不清哪台机器」', async () => {
   const { api, credentials } = make()
-  credentials.setServer({ origin: 'https://relay.test' })
+  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
   globalThis.fetch = async () => ({
     ok: false, status: 403,
     async text() { return JSON.stringify({ error: { code: 'CREDENTIAL_REQUIRED' } }) },
@@ -444,7 +444,7 @@ test('中继的 403 原样带回来 —— 「密码登录说不清哪台机器�
 
 test('登记成功 → 设备 token 存进凭据库', async () => {
   const { api, credentials } = make()
-  credentials.setServer({ origin: 'https://relay.test' })
+  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
   globalThis.fetch = async () => ({
     ok: true, status: 200,
     async text() { return JSON.stringify({ accessToken: 'dev-token', refreshToken: 'r' }) },
@@ -459,7 +459,7 @@ test('登记成功 → 设备 token 存进凭据库', async () => {
 
 test('beginConnect：指向登录页，options 在 fragment 里', async () => {
   const { api, credentials } = make()
-  credentials.setServer({ origin: 'https://relay.test' })
+  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
   const result = await api.beginConnect({
     returnUrl: 'http://localhost:8625/api/webauthn/panel',
     requestOrigin: 'http://localhost:8625',
@@ -486,7 +486,7 @@ test('末设置中继 → beginConnect 拒绝', async () => {
 
 test('跨源的 returnUrl 被拒 —— 别把 assertion 送到别处', async () => {
   const { api, credentials } = make()
-  credentials.setServer({ origin: 'https://relay.test' })
+  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
   const result = await api.beginConnect({
     returnUrl: 'https://evil.test/steal',
     requestOrigin: 'http://localhost:8625',
@@ -539,7 +539,7 @@ test('不传 relayLogin → 跳过中继（离线与测试场景）', async () =
 
 test('中继说没存下来 → 明确交出去，不静默', async () => {
   const { api, credentials } = make()
-  credentials.setServer({ origin: 'https://relay.test' })
+  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
   globalThis.fetch = async () => ({
     ok: true, status: 200,
     // **中继说「我没存」** —— 用户勾了自动登录，而设施没开。
@@ -555,7 +555,7 @@ test('中继说没存下来 → 明确交出去，不静默', async () => {
 
 test('中继说存下来了 → 如实转达', async () => {
   const { api, credentials } = make()
-  credentials.setServer({ origin: 'https://relay.test' })
+  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
   globalThis.fetch = async () => ({
     ok: true, status: 200,
     async text() { return JSON.stringify({ accessToken: 'dev-token', refreshToken: 'r', sessionPersisted: true }) },
@@ -568,7 +568,7 @@ test('中继说存下来了 → 如实转达', async () => {
 
 test('remember 一路传到请求体里 —— 中途丢掉等于用户没勾', async () => {
   const { api, credentials } = make()
-  credentials.setServer({ origin: 'https://relay.test' })
+  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
   let sentBody
   globalThis.fetch = async (_url, init) => {
     sentBody = JSON.parse(init.body)
@@ -588,7 +588,7 @@ test('**匿名入口不传 serverUrl 时，用记住的那台**', async () => {
   //
   // **回退该在两条路的汇合点**（BindApi.begin），不在上游。
   const { api, credentials } = make()
-  credentials.setServer({ origin: 'https://relay.test' })
+  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
   const result = await api.bindApi.begin({
     returnUrl: 'http://localhost:8625/api/webauthn/panel',
     requestOrigin: 'http://localhost:8625',
@@ -616,7 +616,7 @@ test('**连接中继的 rp.id 也是中继域名** —— 与绑定同一个坑'
   // 症状在浏览器端：`rp.id is not a registrable domain suffix`，
   // 而服务端一切正常，所以只有真机会露出来。
   const { api, credentials } = make()
-  credentials.setServer({ origin: 'https://dsh.g41.moe' })
+  credentials.setLastVerifiedServer({ origin: 'https://dsh.g41.moe' })
   let seen = null
   api.passkey = {
     async beginLogin({ rpID }) { seen = rpID; return { options: { challenge: 'C', allowCredentials: [] } } },

@@ -156,3 +156,32 @@ test('hostId 不是占位值', () => {
   // 「dev-host」曾经是默认值，而它会被写进钥匙的 userName —— 那是身份。
   assert.notEqual(id, 'dev-host')
 })
+
+test('**每把钥匙记住自己的中继** —— 地址不是全局默认值', () => {
+  // 2026-12-05 她定的：地址是每把钥匙各自的属性，绑定时定下、之后不可改。
+  //
+  // 原模型是「全局保存一个默认地址」，于是换一次地址，之前绑定的钥匙
+  // 就全错位 —— 而界面允许这么做。
+  const dir = mkdtempSync(join(tmpdir(), 'srv-'))
+  const store = new HostCredentialStore(join(dir, 'creds.json'))
+  store.put({
+    credentialId: 'a', publicKey: 'p', hostId: 'h1', userName: 'u1',
+    serverOrigin: 'https://relay-a.test',
+  })
+  store.put({
+    credentialId: 'b', publicKey: 'p', hostId: 'h1', userName: 'u2',
+    serverOrigin: 'https://relay-b.test',
+  })
+  assert.equal(store.get('a').serverOrigin, 'https://relay-a.test')
+  assert.equal(store.get('b').serverOrigin, 'https://relay-b.test')
+  // **两把钥匙各自的地址并存，互不覆盖。**
+})
+
+test('上次验证过的地址只用于预填，不参与绑定决策', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'srv-'))
+  const store = new HostCredentialStore(join(dir, 'creds.json'))
+  store.setLastVerifiedServer({ origin: 'https://relay.test' })
+  // 它记着，但**没有任何凭据因此获得地址**。
+  assert.equal(store.getServer().origin, 'https://relay.test')
+  assert.equal(Object.keys(store.data.credentials).length, 0)
+})

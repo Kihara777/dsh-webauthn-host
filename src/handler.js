@@ -171,7 +171,9 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
       // 之后每次点绑成都失败，而失败原因离他很远。
       const probe = await deps.admin.probeServer(body.server)
       if (!probe.ok) return json(res, 400, probe)
-      return json(res, 200, deps.admin.saveServer(probe.server))
+      // **它只是"记住上次用过的地址"，不是"设置默认中继"。**
+      // 绑定用哪台由请求显式带（见 /bind 的 serverUrl）。
+      return json(res, 200, deps.admin.rememberVerifiedServer(probe.server))
     }
     // ── 连接中继：把**这台机器**登记上去 ────────────────────────
     //
