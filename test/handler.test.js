@@ -7,6 +7,7 @@
  * 用伪造的 req/res —— 这一层不依赖 dsh，也不依赖真网络。
  */
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { handle, isLoopback, whenFinished } from '../src/handler.js'
 import { BindApi } from '../src/bind-api.js'
@@ -382,4 +383,23 @@ test('地址随绑定请求走，不从全局设置读', async () => {
   await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
   const html = res.captured.body
   assert.match(html, /serverUrl: server/, '绑定请求没有带地址')
+})
+
+test('**换 hostId 只在 host 页面上允许** —— 界面隐藏不是权限', () => {
+  // 2026-12-05 她定的：禁止 hostId 变更通过远程连接访问。
+  //
+  // 页面那边不显示是一层；**服务端再拒一次是另一层** ——
+  // 因为界面上的隐藏永远不是权限。
+  const src = readFileSync(new URL('../src/handler.js', import.meta.url), 'utf8')
+  const at = src.indexOf("path === '/identity/regenerate'")
+  assert.ok(at > 0, '没有换 hostId 的端点')
+  const block = src.slice(at, at + 400)
+  assert.match(block, /isClientPage\(req\)/, '没有拒绝客户端页面')
+  assert.match(block, /HOST_PAGE_ONLY/, '没有明确的拒绝码')
+})
+
+test('面板知道自己是什么页面', () => {
+  const src = readFileSync(new URL('../src/handler.js', import.meta.url), 'utf8')
+  assert.match(src, /pageKind: isClientPage\(req\) \? 'client' : 'host'/, '面板没有按来源区分')
+  assert.match(src, /PAGE_KIND/, '没有把身份交给页面脚本')
 })

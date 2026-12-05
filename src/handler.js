@@ -48,6 +48,29 @@ export function isLoopback(req) {
 }
 
 /**
+ * 「这一页是经中继转发的客户端页面」—— 由**我们的中继**加上这个头
+ * （见 `dsh-webauthn-server` 的 `tunnel.js`）。
+ *
+ * ## 为什么需要它（2026-12-05 她定的）
+ *
+ * 有两种页面会打到 host：
+ *
+ *     host 页面    直连 dsh（harukax.lan:8625）  ← 本机的人在场
+ *     client 页面  经中继转发（dsh.g41.moe）      ← 远端的人
+ *
+ * **危险动作只能在 host 页面上触发** —— 换 hostId 尤其：
+ * 它等于换身份，而远端的持有者不该有这个权。
+ *
+ * 反方向的方案不成立：host 在 HTML 里注入 nonce 没用 ——
+ * 中继转发的是同一份 HTML，那里面当然也有 nonce。
+ * **所以只能由中继主动标记「这是我转发的」。**
+ * 而浏览器伪造不了「中继没加」这件事。
+ */
+export function isClientPage(req) {
+  return req.headers?.['x-dsh-client-page'] !== undefined
+}
+
+/**
  * 从请求里重建 origin。
  *
  * **不能信 body 里的任何 origin** —— 那正是要被校验的东西。
@@ -152,8 +175,22 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
     // 面板本身是一张**整页**，不是浮层（见 client.js 的说明）。
     if (method === 'GET' && path === '/panel') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(renderPanel({ hostId: deps.hostId }))
+      // **把「这一页是谁」交给页面自己**（2026-12-05）。
+      // 经中继转发时它是 `client` —— 那一页上不该出现换 hostId 这种动作。
+      res.end(renderPanel({ hostId: deps.hostId, pageKind: isClientPage(req) ? 'client' : 'host' }))
       return undefined
+    }
+    // ── 重新生成 hostId（2026-12-05）─────────────────────────
+    //
+    // **只在 host 页面上允许**：它等于换身份，而远端的持有者不该有这个权。
+    // 页面那边不显示是一层，这里再拒一次是另一层 ——
+    // **界面上的隐藏不是权限**。
+    if (method === 'POST' && path === '/identity/regenerate') {
+      if (isClientPage(req)) {
+        return json(res, 403, { ok: false, code: 'HOST_PAGE_ONLY' })
+      }
+      const result = await deps.admin.regenerateHostId()
+      return json(res, result.ok ? 200 : 409, result)
     }
     if (method === 'GET' && path === '/server') {
       return json(res, 200, { ok: true, server: deps.admin.currentServer() })
@@ -274,7 +311,7 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
  * 反引号各写错过一次，每个都让整个 `<script>` 解析失败，而表现都是
  * 「按钮没反应」。没有转义层，就没有那类错。
  */
-export function renderPanel({ hostId }) {
+export function renderPanel({ hostId, pageKind = 'host' }) {
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   return '<!doctype html>\n<meta charset="utf-8">\n'
     + '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
@@ -303,6 +340,9 @@ export function renderPanel({ hostId }) {
     + '<ul id="list"></ul>\n'
     + '<pre id="out">就绪。</pre>\n'
     + '<script>\n'
+    // **这一页是谁** —— host 页面还是经中继转发的 client 页面。
+    // 脚本据此决定露不露出「危险动作」。
+    + 'var PAGE_KIND = ' + JSON.stringify(pageKind) + ';\n'
     + PANEL_SCRIPT
     + '</script>\n'
 }

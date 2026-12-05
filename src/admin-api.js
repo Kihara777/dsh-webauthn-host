@@ -366,6 +366,98 @@ export class AdminApi {
   }
 
   /**
+   * 向中继撤销一条设备登记。
+   *
+   * ## 不需要用户碰钥匙
+   *
+   * 中继的 `/login/session` 只认 `credentialId` —— 那是 host 已经建立过的
+   * 信任（凭据库里有）。所以她说的「不需要用户做操作」成立：
+   * **这一路纯粹是 host 与中继之间的事。**
+   */
+  async revokeAtRelay(server, credentialId, hostId) {
+    const base = server.replace(/\/$/, '')
+    let accountToken
+    try {
+      const res = await fetch(base + '/api/webauthn/login/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ credentialId, deviceId: hostId }),
+      })
+      if (!res.ok) return { ok: false, code: 'RELAY_LOGIN_REJECTED' }
+      accountToken = (await res.json()).token
+    } catch {
+      return { ok: false, code: 'RELAY_UNREACHABLE' }
+    }
+    try {
+      const res = await fetch(base + '/api/webauthn/devices/' + encodeURIComponent(hostId), {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer ' + accountToken },
+      })
+      if (!res.ok) {
+        let code = 'REVOKE_REJECTED'
+        try {
+          const body = await res.json()
+          if (body?.error?.code) code = body.error.code
+        } catch { /* 没有 body 就用默认码 */ }
+        return { ok: false, code }
+      }
+      return { ok: true }
+    } catch {
+      return { ok: false, code: 'RELAY_UNREACHABLE' }
+    }
+  }
+
+  /**
+   * **重新生成 hostId**（2026-12-05 她定的功能）。
+   *
+   * ## 顺序（她定的）
+   *
+   *     ① 断开登录      ← 零存储时中继自己会丢掉那条登记；
+   *                       自动登录的情况才需要一次退出请求
+   *     ② 本地清空       ← 凭据 + 设备 token
+   *     ③ 换 hostId
+   *
+   * **不需要用户碰一次钥匙。** 她要的是「弹个浮窗说正在执行即可」。
+   *
+   * ## 撤不掉也没关系
+   *
+   * 钥匙全丢时就无法向中继证明身份 —— 而它并不妨碍操作：
+   * 对服务器而言那只是一个**无效凭据**，登录时间过期后会被自动删掉。
+   *
+   * ## 权限
+   *
+   * 只在 host 页面上允许（`isClientPage` 为假的请求）——
+   * 等于换身份，远端的持有者不该有这个权。**而那层把关在 handler 里。**
+   */
+  async regenerateHostId() {
+    const revoked = []
+    const failed = []
+    // ① 尽量先销账：用每一把还活着的钥匙去撤销它自己的中继登记。
+    for (const entry of this.credentials.list()) {
+      const server = entry.serverOrigin
+      if (server === undefined) continue
+      try {
+        const done = await this.revokeAtRelay(server, entry.credentialId, entry.hostId)
+        if (done.ok) revoked.push(entry.credentialId)
+        else failed.push({ credentialId: entry.credentialId, code: done.code })
+      } catch (error) {
+        failed.push({ credentialId: entry.credentialId, code: 'NETWORK' })
+      }
+    }
+    // ② 本地清空 + 换身份
+    const result = this.credentials.regenerateHostId()
+    return {
+      ok: true,
+      hostId: result.next,
+      previous: result.previous,
+      revoked,
+      // **撤不掉的照实说出来** —— 她说那些会因登录过期被自动删，
+      // 而那正是「不假装干净」该有的说法。
+      failed,
+    }
+  }
+
+  /**
    * 问中继「你支不支持自动登录」。
    *
    * ## 为什么由 host 转一手

@@ -181,6 +181,31 @@ export class HostCredentialStore {
     return id
   }
 
+  /**
+   * **换一个 hostId，并清空所有凭据**（2026-12-05 她定的功能）。
+   *
+   * ## 为什么两者必须一起
+   *
+   * `userHandle = sha256(hostId)[:16]` —— hostId 就是身份。
+   * 换了身份而留着旧凭据，那些凭据指向的是**旧身份的中继登记**，
+   * 会永远连不上、也不会自己消失。
+   *
+   * ## 调用方负责先销账
+   *
+   * 中继那边那条旧登记要先撤销（`DELETE /api/webauthn/devices/<id>`），
+   * 而那是 `AdminApi.regenerateHostId` 的事 —— 这里只管本地。
+   * **本地这一步不做网络请求**，所以它不会失败半途。
+   */
+  regenerateHostId() {
+    const previous = this.data.hostId ?? null
+    this.data.hostId = null
+    this.data.credentials = {}
+    this.data.deviceToken = null
+    this.#save()
+    const next = this.getHostId()
+    return { previous, next, revokedCredentials: true }
+  }
+
   /** 设备 token —— 拨号时用它申请隧道。 */
   getDeviceToken() {
     return this.data.deviceToken ?? undefined
