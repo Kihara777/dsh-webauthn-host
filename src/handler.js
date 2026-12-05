@@ -326,7 +326,13 @@ export function renderPanel({ hostId, hostName = '', pageKind = 'host' }) {
     + '  h1 { font-size: 1.4rem; margin-bottom:.2rem }\n'
     + '  p.sub { color:#999; margin-top:0 }\n'
     + '  ul { list-style:none; padding:0 }\n'
-    + '  li { display:flex; align-items:center; gap:.75rem; padding:.8rem; margin:.5rem 0; border:1px solid #333; border-radius:.5rem }\n'
+    // **允许换行**（2026-12-06）：那一行说明用 flex-basis:100% 下到第二行，
+    // 而不换行时它只占自己的格子，长 UUID 反被挤成竖条。
+    + '  li { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; padding:.8rem; margin:.5rem 0; border:1px solid #333; border-radius:.5rem }\n'
+    // 按钮不许被压 —— UUID 一长它就被挤窄，「作废」两个字竖起来。
+    + '  li > button { flex:0 0 auto }\n'
+    // UUID 要能断行，而不是把容器撑成竖条。
+    + '  .name, .meta { overflow-wrap:anywhere }\n'
     + '  li.active { border-color:#4a7; background:#141a14 }\n'
     + '  .grow { flex:1; min-width:0 }\n'
     + '  .name { font-weight:600 }\n'
@@ -452,7 +458,7 @@ function row(item) {
       // **换行显示**（她说的）：按钮后面接一段长文字挤在一行不好读。
       var warn = document.createElement('div')
       warn.className = 'meta'
-      warn.style.cssText = 'flex-basis:100%;margin-top:.4rem;color:#fc6'
+      warn.style.cssText = 'flex:0 0 100%;margin-top:.4rem;color:#fc6'
       warn.textContent = '这条没有记录中继，连不上 —— 请作废后重新绑定'
       li.appendChild(warn)
     }

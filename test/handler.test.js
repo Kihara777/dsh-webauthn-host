@@ -511,3 +511,18 @@ test('**绑定会话里要存中继地址** —— 否则 put 时取到 undefine
   const putAt = src.indexOf('this.credentials.put({')
   assert.match(src.slice(putAt, putAt + 700), /serverOrigin: session\.server/, 'put 没有写 serverOrigin')
 })
+
+test('**列表项允许换行，按钮与文字都不许被挤成竖条**', () => {
+  // 2026-12-06 实机：UUID 被挤成一列单字，「作废」两个字竖着排。
+  //
+  // 原因：li 是 flex 且不换行，那一行长说明用 flex-basis:100% 下不去，
+  // 于是它和 UUID、按钮抢同一行的空间。
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    assert.match(html, /li \{ display:flex; flex-wrap:wrap/, 'li 不许换行')
+    assert.match(html, /li > button \{ flex:0 0 auto \}/, '按钮没有锁住宽度')
+    assert.match(html, /overflow-wrap:anywhere/, '长标识不能断行')
+  })
+})
