@@ -47,7 +47,7 @@ export class BindingSessions {
    * @param {string} [options.label] 给用户看的设备名（比如「手机」）
    * @param {boolean} [options.requiresAuthorization] 是否还需要旧凭据授权
    */
-  create({ hostId, returnUrl, label, challenge, requiresAuthorization = true }) {
+  create({ hostId, returnUrl, label, challenge, requiresAuthorization = true, server }) {
     const id = crypto.randomUUID()
     const now = this.now()
     const session = {
@@ -62,6 +62,14 @@ export class BindingSessions {
       expiresAt: now + this.ttlMs,
       // **首次绑定没有旧凭据可授权**，所以由调用方决定初始状态。
       state: requiresAuthorization ? 'frozen' : 'ready',
+      // ## **这次绑定用的中继地址**（2026-12-06）
+      //
+      // 完工时要写进凭据，成为「这把钥匙连哪台」。
+      //
+      // 而这里曾经漏过一步：`create()` 的参数列表里没有 `server`，
+      // **解构时不存在的字段直接被丢掉** —— 调用方传了也等于没传。
+      // 症状是「(未记录中继)」，而两边代码看起来都对。
+      server,
     }
     this.sessions.set(id, session)
     this.#sweep()

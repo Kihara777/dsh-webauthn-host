@@ -111,3 +111,15 @@ test('会话记住 hostId 与 returnUrl，回调时要用', () => {
   assert.equal(session.returnUrl, 'http://localhost:9999/x')
   assert.equal(session.label, '手机')
 })
+
+test('**create 要保留 server** —— 解构时不在参数里的字段会被丢掉', () => {
+  // 2026-12-06 实机：绑定时传了 `server: base`，而 `create()` 的
+  // 参数列表里没有 `server` —— 传进去直接被丢掉。
+  //
+  // **调用方传了也等于没传，而两边代码看起来都对。**
+  const sessions = new BindingSessions()
+  const session = sessions.create({
+    hostId: 'h', returnUrl: 'http://x/y', label: 'l', challenge: 'c', server: 'https://relay.test',
+  })
+  assert.equal(session.server, 'https://relay.test', 'server 被丢掉了')
+})
