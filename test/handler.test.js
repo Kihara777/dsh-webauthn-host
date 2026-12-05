@@ -425,3 +425,21 @@ test('**String.raw 里不许有反引号** —— 它会提前闭包整段模板
   assert.ok(m !== null, '没找到 PANEL_SCRIPT')
   assert.equal(m[1].includes('`'), false, '面板脚本里有反引号 —— 会提前闭包')
 })
+
+test('**面板脚本里每个被调用的函数都存在** —— 悬空引用会打断整个流程', () => {
+  // 2026-12-05 实机踩到：删掉 renderServer 之后，`/* 1 */refresh()` 里
+  // 还留着一处调用 → ReferenceError → **refresh 中断** →
+  // 绑定按钮所在的那块没被显示出来 →「绑定按钮哪儿去了」。
+  //
+  // 一个悬空引用，连带把整条初始化打断。所以钉一条：
+  // 面板脚本里 `xxx(` 这种调用，如果 xxx 是本文件里定义的函数名，
+  // 那它必须还在；而**被删掉的那些不许再被调用**。
+  const src = readFileSync(new URL('../src/handler.js', import.meta.url), 'utf8')
+  const m = /const PANEL_SCRIPT = String\.raw`([\s\S]*?)\n`/.exec(src)
+  assert.ok(m !== null, '没找到 PANEL_SCRIPT')
+  const script = m[1]
+  // 已知被删掉的标识符 —— 不许再出现
+  for (const gone of ['renderServer(', 'renderServerForm(', 'serverBlock']) {
+    assert.equal(script.includes(gone), false, '面板脚本里还引用着已删除的 ' + gone)
+  }
+})

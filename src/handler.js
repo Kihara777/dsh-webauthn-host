@@ -865,7 +865,7 @@ document.getElementById('bind').onclick = function () {
 async function startBind(server) {
   showWaiting()
   try {
-    // 服务器地址已经记在 host 那边了（见上面的 renderServer），
+    // 地址由绑定前的浮窗验证过、随请求带过来，
     // 这里不再传 —— **单一来源**，避免「面板显示的」和「实际用的」不一致。
     // **默认 label 用主机名** —— 用户看得见的那一行该说明这是哪台机器。
 // 而它只是显示名，与 hostId（身份）无关，用户随时可改。
@@ -938,9 +938,15 @@ var body = { returnUrl: location.href.split('?')[0], label: hostNameForLabel(), 
     .catch(function (e) { log('✘ ' + e.message, 'bad') })
 })()
 
+// **取「上次验证过的地址」作预填**（2026-12-05）。
+// 原来这里调 renderServer —— 而那个函数随主界面那块设置一起删掉了，
+// **留下一处悬空引用，抛错把整个收起流程打断**（绑定按钮因此不出现）。
 api('GET', 'server')
-  .then(function (r) { renderServer(r.server) })
-  .catch(function (e) { log('✘ 读取中继设置失败：' + e.message, 'bad') })
+  .then(function (r) {
+    lastVerifiedServer = r && r.server && r.server.origin ? r.server.origin : ''
+  })
+  .catch(function () { /* 取不到就不预填，不影响其它 */ })
+  .then(function () { bindBlock.hidden = false })
 
 refresh().catch((e) => log('✘ 读取设备列表失败：' + e.message, 'bad'))
 `
