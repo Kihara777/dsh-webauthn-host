@@ -17,6 +17,15 @@ import { ActiveCredentials } from '.././src/account-tokens.js'
 
 const HOST_ID = '01JGXQ000000000000000000AA'
 
+/** 造一把已启用的凭据，绑在指定中继上（2026-12-05：地址随凭据走）。 */
+function seedActive(credentials, origin = 'https://relay.test') {
+  credentials.put({
+    credentialId: 'cred-1', publicKey: 'pk', hostId: 'h', userName: 'u',
+    status: 'active', serverOrigin: origin,
+  })
+  return 'cred-1'
+}
+
 function make(overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'admin-'))
   const credentials = new HostCredentialStore(join(dir, 'creds.json'))
@@ -459,7 +468,8 @@ test('登记成功 → 设备 token 存进凭据库', async () => {
 
 test('beginConnect：指向登录页，options 在 fragment 里', async () => {
   const { api, credentials } = make()
-  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
+  // **地址随凭据走**（2026-12-05）：造一把绑在 relay.test 上的已启用钥匙。
+  seedActive(credentials, 'https://relay.test')
   const result = await api.beginConnect({
     returnUrl: 'http://localhost:8625/api/webauthn/panel',
     requestOrigin: 'http://localhost:8625',
@@ -474,8 +484,10 @@ test('beginConnect：指向登录页，options 在 fragment 里', async () => {
   assert.match(result.url, /p=/)
 })
 
-test('末设置中继 → beginConnect 拒绝', async () => {
-  const { api } = make()
+test('凭据上没有中继地址 → beginConnect 拒绝', async () => {
+  const { api, credentials } = make()
+  // 有凭据，但它没有记录中继（历史凭据）。
+  credentials.put({ credentialId: 'cred-1', publicKey: 'pk', hostId: 'h', userName: 'u', status: 'active' })
   const result = await api.beginConnect({
     returnUrl: 'http://localhost:8625/api/webauthn/panel',
     requestOrigin: 'http://localhost:8625',
@@ -486,7 +498,7 @@ test('末设置中继 → beginConnect 拒绝', async () => {
 
 test('跨源的 returnUrl 被拒 —— 别把 assertion 送到别处', async () => {
   const { api, credentials } = make()
-  credentials.setLastVerifiedServer({ origin: 'https://relay.test' })
+  seedActive(credentials, 'https://relay.test')
   const result = await api.beginConnect({
     returnUrl: 'https://evil.test/steal',
     requestOrigin: 'http://localhost:8625',
@@ -616,7 +628,7 @@ test('**连接中继的 rp.id 也是中继域名** —— 与绑定同一个坑'
   // 症状在浏览器端：`rp.id is not a registrable domain suffix`，
   // 而服务端一切正常，所以只有真机会露出来。
   const { api, credentials } = make()
-  credentials.setLastVerifiedServer({ origin: 'https://dsh.g41.moe' })
+  seedActive(credentials, 'https://dsh.g41.moe')
   let seen = null
   api.passkey = {
     async beginLogin({ rpID }) { seen = rpID; return { options: { challenge: 'C', allowCredentials: [] } } },

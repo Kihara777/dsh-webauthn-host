@@ -190,6 +190,8 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
       const result = await deps.admin.beginConnect({
         returnUrl: body.returnUrl,
         requestOrigin: requestOriginOf(req),
+        // **哪把钥匙要连** —— 地址从那条凭据上取，不读全局设置。
+        credentialId: body.credentialId,
       })
       return json(res, result.ok ? 200 : 400, result)
     }
@@ -297,7 +299,7 @@ export function renderPanel({ hostId }) {
     + '<h1>设备与凭据</h1>\n'
     + '<p class="sub"><code id="hostName">' + esc(hostId) + '</code></p>\n'
     + '<div id="serverBlock"></div>\n'
-    + '<div id="connectBlock"></div>\n'
+
     + '<div id="bindBlock" hidden><p><button id="bind">绑定一把新的安全密钥</button></p></div>\n'
     + '<ul id="list"></ul>\n'
     + '<pre id="out">就绪。</pre>\n'
@@ -334,8 +336,13 @@ function row(item) {
   name.textContent = item.name || '未命名设备'
   const meta = document.createElement('div')
   meta.className = 'meta'
+  // ## 每把钥匙显示它自己的中继（2026-12-05）
+  //
+  // 地址是这条凭据的属性，不是全局设置。所以它跟着这一行显示 ——
+  // 一眼能看出「这把钥匙连的是哪台」。
   meta.textContent = (item.status !== 'active' ? '○ 待激活 · ' : (item.active ? '● 正在连接 · ' : ''))
     + (item.userName || item.credentialId)
+    + (item.serverOrigin ? ' · ' + item.serverOrigin : ' · （未记录中继）')
   grow.appendChild(name)
   grow.appendChild(meta)
   li.appendChild(grow)
@@ -370,6 +377,9 @@ function row(item) {
   } else if (item.action === 'disconnect') {
     btn.textContent = '断开'
     btn.onclick = () => act(btn, 'disconnect', item)
+    // **「连接中继」挂在这里** —— 只有已启用的钥匙能连，
+    // 而它连的是这把钥匙自己那台中继。
+    li.appendChild(connectButton(item))
   } else {
     btn.textContent = '作废'
     btn.className = 'danger'
@@ -480,7 +490,6 @@ function renderServer(current) {
     row.appendChild(edit)
     serverBlock.appendChild(row)
     bindBlock.hidden = false
-    renderConnect()
   } else {
     renderServerForm('')
     bindBlock.hidden = true
@@ -507,8 +516,6 @@ function renderServer(current) {
  * （fragment 不会发给服务器，所以 token 不会进访问日志与 Referer。）
  * 中继的访问日志里，也不会落进 Referer。
  */
-var connectBlock = document.getElementById('connectBlock')
-
 /**
  * 默认的显示名 —— 取 host 自己的主机名。
  *
@@ -522,32 +529,41 @@ function hostNameForLabel() {
   return text || '这台机器'
 }
 
-function renderConnect(status) {
-  connectBlock.innerHTML = ''
-  var p = document.createElement('p')
-  if (status === 'done') {
-    p.textContent = '✔ 这台机器已登记到中继，隧道会自动建立。'
-    p.style.color = '#8c8'
-  } else {
-    var btn = document.createElement('button')
-    btn.textContent = '连接中继'
-    btn.onclick = async function () {
-      btn.disabled = true
-      try {
-        // **options 由 host 出，页面只是搬运** —— 中继看不到任何数据。
-        var result = await api('POST', 'connect/begin', {
-          returnUrl: location.origin + '/api/webauthn/panel',
-        })
-        location.href = result.url
-      } catch (e) {
-        log('✘ ' + e.message, 'bad')
-        btn.disabled = false
-      }
+/**
+ * 「连接中继」按钮 —— **挂在某把钥匙下面，不是面板顶上**（2026-12-05）
+ *
+ * 她指出的：
+ *
+ *     没有钥匙时也能看见「连接中继」      ← 那时它没有宾语
+ *     而中继地址其实是每把钥匙各自的属性
+ *
+ * 所以这个按钮只在**某条凭据**上出现：它连的是那把钥匙所属的那台中继。
+ *
+ * ## 同一时间只连一把
+ *
+ * 一条隧道对应一个 host，而 host 只有一个 —— 所以这里没有「并列连接」，
+ * 只有「这把钥匙当前是不是那把在用的」。
+ */
+function connectButton(item) {
+  var btn = document.createElement('button')
+  btn.textContent = '连接中继'
+  btn.style.marginLeft = '.5rem'
+  btn.onclick = async function () {
+    btn.disabled = true
+    try {
+      // **options 由 host 出，页面只是搬运** —— 中继看不到任何数据。
+      // 中继地址随之带过去：它属于这把钥匙。
+      var result = await api('POST', 'connect/begin', {
+        returnUrl: location.origin + '/api/webauthn/panel',
+        credentialId: item.credentialId,
+      })
+      location.href = result.url
+    } catch (e) {
+      log('✘ ' + e.message, 'bad')
+      btn.disabled = false
     }
-    p.appendChild(btn)
-    p.appendChild(document.createTextNode(' 登记这台机器，之后隧道自动建立'))
   }
-  connectBlock.appendChild(p)
+  return btn
 }
 
 /** 处理从浏览器跳回时带来的 '#token='。 */
@@ -565,7 +581,8 @@ async function handleConnectReturn() {
     var credential = JSON.parse(new TextDecoder().decode(fromB64url(encoded)))
     var done = await api('POST', 'connect/complete', { pendingId: pendingId, credential: credential })
     log('✔ 已登记到中继，设备 token 已保存', 'ok')
-    renderConnect('done')
+    // **刷新列表** —— 连接状态显示在每把钥匙那一行上。
+    await refresh()
   } catch (e) {
     log('✘ ' + e.message, 'bad')
   }

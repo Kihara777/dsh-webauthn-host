@@ -336,3 +336,27 @@ test('**不用 res.ok 判断 api() 的返回值** —— 它已经是解析后�
   assert.equal(/\.ok\b/.test(code), false, 'loadServerInfo 里还在用 .ok')
   assert.equal(/\.json\(\)/.test(code), false, 'loadServerInfo 里还在调 .json()')
 })
+
+test('**没有钥匙时，面板上没有「连接中继」**', async () => {
+  // 2026-12-05 她指出的第一条：没有钥匙时也能看见「连接中继」——
+  // 而那时它没有宾语。
+  //
+  // 现在这个按钮挂在每把钥匙那一行上（connectButton(item)），
+  // 而列表为空时一行都没有。
+  const deps = makeDeps()
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
+  const html = res.captured.body
+  // 全局那一块已经删掉了。
+  assert.equal(html.includes('id="connectBlock"'), false, '面板顶上还有全局的连接块')
+  // 按钮只由 connectButton 产生，而它接受一条凭据。
+  assert.match(html, /function connectButton\(item\)/, '没有按凭据生成连接按钮')
+})
+
+test('**每把钥匙显示自己的中继地址**', async () => {
+  const deps = makeDeps()
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
+  const html = res.captured.body
+  assert.match(html, /item\.serverOrigin/, '凭据行没有显示中继地址')
+})

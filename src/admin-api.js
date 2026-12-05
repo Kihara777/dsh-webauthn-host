@@ -101,6 +101,9 @@ export class AdminApi {
         boundAt: entry.boundAt,
         status: entry.status,
         active,
+        // **每把钥匙自己的中继**（2026-12-05）—— 地址是这条凭据的属性，
+        // 不是全局设置，所以面板要能逐行显示它。
+        serverOrigin: entry.serverOrigin ?? null,
         // **每行只有一个动作**：待激活 = 启用，正在用 = 断开，其余 = 作废。
         action: pending ? 'activate' : (active ? 'disconnect' : 'revoke'),
       }
@@ -256,8 +259,19 @@ export class AdminApi {
    * 那一页由中继出 challenge、中继验证 —— 数据要过中继。
    * 而我们的设计是**逻辑在本地做**。两条路分开：dsh-go 走那页，我们走静态页。
    */
-  async beginConnect({ returnUrl, requestOrigin }) {
-    const server = this.credentials.getServer()?.origin
+  async beginConnect({ returnUrl, requestOrigin, credentialId }) {
+    // ## 用**这把钥匙自己的**中继（2026-12-05）
+    //
+    // 原来读 `credentials.getServer()` —— 那是全局一格。
+    // 而地址是每把钥匙的属性，所以必须从凭据里取。
+    //
+    // `credentialId` 缺省时退回「唯一那把可用的」：面板上只有一条
+    // 连接入口，不该逼调用方猜。
+    const entry = credentialId === undefined
+      ? this.credentials.list().find((c) => c.status === 'active')
+      : this.credentials.get(credentialId)
+    if (entry === undefined) return { ok: false, code: 'UNKNOWN_CREDENTIAL' }
+    const server = entry.serverOrigin ?? undefined
     if (server === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
     if (!isAllowedReturnUrl(returnUrl, requestOrigin)) {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
