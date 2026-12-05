@@ -298,7 +298,6 @@ export function renderPanel({ hostId }) {
     + '</style>\n'
     + '<h1>设备与凭据</h1>\n'
     + '<p class="sub"><code id="hostName">' + esc(hostId) + '</code></p>\n'
-    + '<div id="serverBlock"></div>\n'
 
     + '<div id="bindBlock" hidden><p><button id="bind">绑定一把新的安全密钥</button></p></div>\n'
     + '<ul id="list"></ul>\n'
@@ -444,6 +443,11 @@ async function refresh() {
   // **先问中继支不支持自动登录**，再渲染列表 ——
   // 顺序反了的话复选框会先按「不支持」画出来，然后不更新。
   await loadServerInfo()
+  // 取「上次验证过的地址」，供绑定浮窗预填。**它不参与任何绑定决策。**
+  try {
+    var srv = await api('GET', 'server')
+    lastVerifiedServer = srv.server && srv.server.origin ? srv.server.origin : ''
+  } catch (e) { /* 取不到就不预填 */ }
   const data = await api('GET', 'devices')
   listEl.innerHTML = ''
   if (data.devices.length === 0) {
@@ -455,45 +459,121 @@ async function refresh() {
   for (const item of data.devices) listEl.appendChild(row(item))
 }
 
-// ── 服务器设置（2026-11-28 她定的）───────────────────────────────
+// ── 中继地址：**绑定前的一次验证**（2026-12-05 她定的）────────────
 //
-// **顺序是「先设服务器，再绑」**：插件不默认假定任何一台中继，
-// 所以没设过服务器时，绑定按钮根本不出现。
+// 原来是「主界面上一块常驻的设置：先设地址，再绑」。
+// 而地址本来就是**这一次绑定用的**，不是一项设置。
 //
-// 设置分两步：输入 → 探测（服务在不在）→ 通过才保存。
-// 保存下来的地址常驻在页面上，旁边一个「修改」。
+// 现在：点「绑定」→ 弹一个小浮窗填地址 → 验证可达 → 通过才往下走。
+// **地址只在它被用到的那个瞬间出现。**
 
 function fromB64url(s) {
   var t = s.split('-').join('+').split('_').join('/')
   return Uint8Array.from(atob(t), function (c) { return c.charCodeAt(0) })
 }
 
-var serverBlock = document.getElementById('serverBlock')
 var bindBlock = document.getElementById('bindBlock')
 
-function renderServer(current) {
-  serverBlock.innerHTML = ''
-  if (current && current.origin) {
-    // 已设置：常驻显示 + 修改
-    var row = document.createElement('p')
-    var label = document.createElement('span')
-    label.textContent = '中继：'
-    label.style.color = '#888'
-    var value = document.createElement('code')
-    value.textContent = current.origin
-    var edit = document.createElement('button')
-    edit.textContent = '修改'
-    edit.style.marginLeft = '.6rem'
-    edit.onclick = function () { renderServerForm(current.origin) }
-    row.appendChild(label)
-    row.appendChild(value)
-    row.appendChild(edit)
-    serverBlock.appendChild(row)
-    bindBlock.hidden = false
-  } else {
-    renderServerForm('')
-    bindBlock.hidden = true
+/**
+ * 绑定前的小浮窗：填地址 → 验证 → 继续。
+ *
+ * 验证与继续是两步分开的：**验证通过才允许碰钥匙** ——
+ * 否则用户会在一个打不通的地址上碰钥匙，然后失败原因离他很远。
+ *
+ * 上一次验证通过的地址会预填（'server/save' 记的就是它）。
+ * **而它仍然不是"默认值"** —— 只是帮用户少打一次字。
+ */
+function openBindDialog(prefill) {
+  var old = document.getElementById('bindDialog')
+  if (old !== null) old.remove()
+
+  var wrap = document.createElement('div')
+  wrap.id = 'bindDialog'
+  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);'
+    + 'display:flex;align-items:center;justify-content:center;z-index:999'
+
+  var box = document.createElement('div')
+  box.style.cssText = 'background:#1b1b1b;border:1px solid #333;border-radius:.6rem;'
+    + 'padding:1.2rem;width:min(28rem,92vw)'
+
+  var title = document.createElement('div')
+  title.textContent = '这台钥匙要绑到哪台中继？'
+  title.style.cssText = 'font-weight:500;margin-bottom:.3rem'
+
+  var hint = document.createElement('div')
+  hint.className = 'meta'
+  hint.style.marginBottom = '.8rem'
+  hint.textContent = '地址必须能连上 —— 绑定时会记在这把钥匙上，之后不可改。'
+
+  var input = document.createElement('input')
+  input.value = prefill || ''
+  input.placeholder = '例如 https://dsh.example.com'
+  input.style.cssText = 'width:100%;box-sizing:border-box;padding:.45rem;border-radius:.4rem;'
+    + 'border:1px solid #444;background:#111;color:#eee'
+
+  var status = document.createElement('div')
+  status.className = 'meta'
+  status.style.cssText = 'margin:.5rem 0;min-height:1.2rem'
+
+  var verify = document.createElement('button')
+  verify.textContent = '验证'
+
+  var proceed = document.createElement('button')
+  proceed.textContent = '继续绑定'
+  proceed.disabled = true
+  proceed.style.marginLeft = '.5rem'
+
+  var cancel = document.createElement('button')
+  cancel.textContent = '取消'
+  cancel.style.marginLeft = '.5rem'
+
+  var verified = null
+
+  verify.onclick = async function () {
+    verify.disabled = true
+    status.textContent = '正在验证…'
+    status.className = 'meta'
+    try {
+      // 探测：服务在不在、是不是一台中继。
+      var result = await api('POST', 'server/probe', { server: input.value })
+      verified = result.server
+      status.textContent = '✔ ' + verified + ' 可达'
+      status.style.color = '#8c8'
+      proceed.disabled = false
+    } catch (e) {
+      verified = null
+      proceed.disabled = true
+      status.textContent = '✘ ' + e.message
+      status.style.color = '#f66'
+    } finally {
+      verify.disabled = false
+    }
   }
+
+  proceed.onclick = async function () {
+    if (verified === null) return
+    // **记住"上次验证过的地址"** —— 下次预填用，不参与任何绑定决策。
+    try { await api('POST', 'server/save', { server: verified }) } catch (e) { /* 记不住不影响绑定 */ }
+    wrap.remove()
+    startBind(verified)
+  }
+
+  cancel.onclick = function () { wrap.remove() }
+
+  var row = document.createElement('div')
+  row.style.cssText = 'display:flex;align-items:center'
+  row.appendChild(verify)
+  row.appendChild(proceed)
+  row.appendChild(cancel)
+
+  box.appendChild(title)
+  box.appendChild(hint)
+  box.appendChild(input)
+  box.appendChild(status)
+  box.appendChild(row)
+  wrap.appendChild(box)
+  document.body.appendChild(wrap)
+  input.focus()
 }
 
 /**
@@ -589,38 +669,6 @@ async function handleConnectReturn() {
   return true
 }
 
-function renderServerForm(prefill) {
-  bindBlock.hidden = true
-  serverBlock.innerHTML = ''
-  var row = document.createElement('p')
-  var input = document.createElement('input')
-  input.id = 'server'
-  input.value = prefill || ''
-  input.placeholder = '中继地址，例如 dsh.example.com'
-  input.style.cssText = 'width:20rem;padding:.4rem;border-radius:.4rem;border:1px solid #444;background:#1a1a1a;color:#eee'
-  var save = document.createElement('button')
-  save.textContent = '保存'
-  save.style.marginLeft = '.5rem'
-  save.onclick = async function () {
-    save.disabled = true
-    try {
-      // 探测与保存是两步：**保存前一定探测过** ——
-      // 否则用户能把一个打不通的地址存进来，之后每次绑定都失败，
-      // 而失败原因离他很远。
-      var result = await api('POST', 'server/save', { server: input.value })
-      log('✔ 中继已设为 ' + result.server, 'ok')
-      renderServer({ origin: result.server })
-    } catch (e) {
-      log('✘ ' + e.message, 'bad')
-    } finally {
-      save.disabled = false
-    }
-  }
-  row.appendChild(input)
-  row.appendChild(save)
-  serverBlock.appendChild(row)
-}
-
 // **点了绑定之后会有一段时间没有反馈**（中继页加载 + 碰钥匙），
 // 那期间按钮还开着，容易误触第二次。所以点下去就换成一个明确的等待态。
 function showWaiting() {
@@ -632,18 +680,28 @@ function showWaiting() {
     tip.id = 'waiting'
     tip.style.cssText = 'color:#fc6'
     tip.textContent = '正在跳转到安全密钥页面…'
-    serverBlock.appendChild(tip)
+    bindBlock.appendChild(tip)
   }
 }
 
-document.getElementById('bind').onclick = async function () {
+// 上一次验证过的地址 —— **只用于预填**，不参与任何绑定决策。
+var lastVerifiedServer = ''
+
+document.getElementById('bind').onclick = function () {
+  // **先问地址**，验证通过才进入碰钥匙那一步。
+  // 预填上一次验证过的地址（它就是为这个才留着的）。
+  openBindDialog(lastVerifiedServer || '')
+}
+
+async function startBind(server) {
   showWaiting()
   try {
     // 服务器地址已经记在 host 那边了（见上面的 renderServer），
     // 这里不再传 —— **单一来源**，避免「面板显示的」和「实际用的」不一致。
     // **默认 label 用主机名** —— 用户看得见的那一行该说明这是哪台机器。
 // 而它只是显示名，与 hostId（身份）无关，用户随时可改。
-var body = { returnUrl: location.href.split('?')[0], label: hostNameForLabel() }
+// **地址随请求走** —— 不再从 host 那边读一个全局设置。
+var body = { returnUrl: location.href.split('?')[0], label: hostNameForLabel(), serverUrl: server }
     // **首次绑定走匿名入口**（那时还没有设备，不可能已登录）。
     var res = await fetch('/api/webauthn/bind/begin', {
       method: 'POST',

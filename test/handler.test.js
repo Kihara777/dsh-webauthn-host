@@ -360,3 +360,26 @@ test('**每把钥匙显示自己的中继地址**', async () => {
   const html = res.captured.body
   assert.match(html, /item\.serverOrigin/, '凭据行没有显示中继地址')
 })
+
+test('**绑定前先问中继地址，验证通过才继续**', async () => {
+  // 2026-12-05 她定的：地址不是主界面上的一块设置，
+  // 而是绑定前那一次的前置验证 —— **只在被用到的瞬间出现**。
+  const deps = makeDeps()
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
+  const html = res.captured.body
+  // 主界面上那块常驻设置已经没了
+  assert.equal(html.includes('id="serverBlock"'), false, '主界面还有中继设置块')
+  // 浮窗存在，且「继续绑定」默认禁用（验证通过才放开）
+  assert.match(html, /function openBindDialog/, '没有绑定前的地址浮窗')
+  assert.match(html, /proceed\.disabled = true/, '「继续绑定」默认没有禁用')
+  assert.match(html, /openBindDialog\(lastVerifiedServer/, '没有预填上次的地址')
+})
+
+test('地址随绑定请求走，不从全局设置读', async () => {
+  const deps = makeDeps()
+  const res = fakeRes()
+  await handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps)
+  const html = res.captured.body
+  assert.match(html, /serverUrl: server/, '绑定请求没有带地址')
+})
