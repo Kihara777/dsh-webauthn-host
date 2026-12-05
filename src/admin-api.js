@@ -270,7 +270,28 @@ export class AdminApi {
     const entry = credentialId === undefined
       ? this.credentials.list().find((c) => c.status === 'active')
       : this.credentials.get(credentialId)
-    if (entry === undefined) return { ok: false, code: 'UNKNOWN_CREDENTIAL' }
+    if (entry === undefined) {
+      // ## 「这把钥匙不在了」与「从来没绑过」要分开（2026-12-05）
+      //
+      // 它们给人的下一步完全不同：
+      //
+      //     CREDENTIAL_REVOKED   这把钥匙被作废了 —— 请重新绑定
+      //     UNKNOWN_CREDENTIAL   这台机器上没有这把钥匙
+      //
+      // 而这一段的是**host 自己就知道**的那一类：还没开始碰钥匙，
+      // 所以能立刻、确定地说出来。
+      //
+      // **中继那边的不认**（RELAY_LOGIN_REJECTED）含义更模糊 ——
+      // 可能是失效，也可能是别的。那种情况不在这里冒充。
+      return {
+        ok: false,
+        code: credentialId === undefined ? 'NO_ACTIVE_CREDENTIAL' : 'CREDENTIAL_REVOKED',
+      }
+    }
+    // 找到了，但它待激活 —— 那是「还没启用」，也不是失效。
+    if (entry.status !== 'active') {
+      return { ok: false, code: 'CREDENTIAL_PENDING', credentialId: entry.credentialId }
+    }
     const server = entry.serverOrigin ?? undefined
     if (server === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
     if (!isAllowedReturnUrl(returnUrl, requestOrigin)) {

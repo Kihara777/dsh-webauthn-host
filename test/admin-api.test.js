@@ -641,3 +641,52 @@ test('**连接中继的 rp.id 也是中继域名** —— 与绑定同一个坑'
   // **不是配置里的 harukax.lan，而是中继域名。**
   assert.equal(seen, 'dsh.g41.moe')
 })
+
+// ## 「这把钥匙不在了」与「从来没绑过」要分开（2026-12-05）
+//
+// 它们给人的下一步完全不同：
+//
+//     CREDENTIAL_REVOKED   被作废了 —— 请重新绑定
+//     UNKNOWN_CREDENTIAL   这台机器上没有这把钥匙
+//
+// 而这一段是 **host 自己就知道** 的那一类：还没开始碰钥匙，
+// 所以能立刻、确定地说出来。中继那边的不认（RELAY_LOGIN_REJECTED）
+// 含义更模糊，不在那里冒充。
+test('已作废的钥匙连不了 —— 明确说失效，不说"未知凭据"', async () => {
+  const { api, credentials } = make()
+  credentials.put({
+    credentialId: 'gone', publicKey: 'pk', hostId: 'h', userName: 'u',
+    status: 'active', serverOrigin: 'https://relay.test',
+  })
+  credentials.revoke('gone')
+  const result = await api.beginConnect({
+    returnUrl: 'http://localhost:8625/api/webauthn/panel',
+    requestOrigin: 'http://localhost:8625',
+    credentialId: 'gone',
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'CREDENTIAL_REVOKED')
+})
+
+test('待激活的钥匙 —— 是"还没启用"，不是失效', async () => {
+  const { api, credentials } = make()
+  credentials.put({
+    credentialId: 'pend', publicKey: 'pk', hostId: 'h', userName: 'u',
+    status: 'pending', serverOrigin: 'https://relay.test',
+  })
+  const result = await api.beginConnect({
+    returnUrl: 'http://localhost:8625/api/webauthn/panel',
+    requestOrigin: 'http://localhost:8625',
+    credentialId: 'pend',
+  })
+  assert.equal(result.code, 'CREDENTIAL_PENDING')
+})
+
+test('一把可用的都没有 —— 说"没有可用的钥匙"', async () => {
+  const { api } = make()
+  const result = await api.beginConnect({
+    returnUrl: 'http://localhost:8625/api/webauthn/panel',
+    requestOrigin: 'http://localhost:8625',
+  })
+  assert.equal(result.code, 'NO_ACTIVE_CREDENTIAL')
+})
