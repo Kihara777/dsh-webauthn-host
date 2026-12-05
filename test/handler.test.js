@@ -374,7 +374,7 @@ test('**绑定前先问中继地址，验证通过才继续**', async () => {
   // 浮窗存在，且「继续绑定」默认禁用（验证通过才放开）
   assert.match(html, /function openBindDialog/, '没有绑定前的地址浮窗')
   assert.match(html, /proceed\.disabled = true/, '「继续绑定」默认没有禁用')
-  assert.match(html, /openBindDialog\(lastVerifiedServer/, '没有预填上次的地址')
+  assert.match(html, /openBindDialog\(''\)/, '默认填了地址 —— 那会让人以为那是对的')
 })
 
 test('地址随绑定请求走，不从全局设置读', async () => {
