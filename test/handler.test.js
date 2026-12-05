@@ -453,8 +453,9 @@ test('**「连接中继」按"能不能连"显示，不按"当前是否连着"**
   const res = fakeRes()
   return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
     const html = res.captured.body
-    assert.match(html, /if \(item\.status === 'active'\) li\.appendChild\(connectButton\(item\)\)/,
-      '连接按钮没有按 active 判断')
+    // **按 active 判断，且再按「有没有地址」分流**
+    assert.match(html, /if \(item\.status === 'active'\)/, '没有按 active 判断')
+    assert.match(html, /li\.appendChild\(connectButton\(item\)\)/, '没有生成连接按钮')
   })
 })
 
@@ -480,4 +481,18 @@ test('**钥匙的表示名是主机名，不是 hostId**', () => {
   const block = src.slice(at, at + 900)
   assert.match(block, /HOST_NAME/, '没有取主机名')
   assert.equal(/getElementById\('hostName'\)/.test(block), false, '还在读那个装着 hostId 的元素')
+})
+
+test('**没有记录中继的凭据不给连接按钮，而是明说连不上**', () => {
+  // 2026-12-06 实机：一条历史凭据（serverOrigin 为空）点了「连接中继」**毫无反应** ——
+  // 因为 connect/begin 取不到地址，返回不了跳转地址。
+  //
+  // "点了没反应"是最难查的一种表现。所以那种情况不给按钮，给一句话。
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    assert.match(html, /if \(item\.serverOrigin\)/, '没有按"有没有地址"分流')
+    assert.match(html, /请作废后重新绑定/, '没有说明该怎么办')
+  })
 })

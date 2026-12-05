@@ -438,7 +438,24 @@ function row(item) {
   //     刚启用、还没连 → action 是 revoke → **永远看不到连接按钮**
   //
   // 而她正确指出的：连接是每把钥匙的能力，不是"当前是否在用"的附属。
-  if (item.status === 'active') li.appendChild(connectButton(item))
+  if (item.status === 'active') {
+    if (item.serverOrigin) {
+      li.appendChild(connectButton(item))
+    } else {
+      // ## 没有记录中继的凭据连不上（2026-12-06）
+      //
+      // 它是历史遗留（换身份之前绑的，或早于「地址随凭据走」那版），
+      // 而 'connect/begin' 取不到地址就返回不了跳转地址 ——
+      // **表现是"点了没反应"**，那是最难查的一种。
+      //
+      // 所以明说：这条连不上，作废重绑。
+      var warn = document.createElement('span')
+      warn.className = 'meta'
+      warn.style.cssText = 'margin-left:.5rem;color:#fc6'
+      warn.textContent = '这条没有记录中继，连不上 —— 请作废后重新绑定'
+      li.appendChild(warn)
+    }
+  }
   return li
 }
 
