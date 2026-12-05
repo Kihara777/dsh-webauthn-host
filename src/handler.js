@@ -419,15 +419,21 @@ function row(item) {
   } else if (item.action === 'disconnect') {
     btn.textContent = '断开'
     btn.onclick = () => act(btn, 'disconnect', item)
-    // **「连接中继」挂在这里** —— 只有已启用的钥匙能连，
-    // 而它连的是这把钥匙自己那台中继。
-    li.appendChild(connectButton(item))
   } else {
     btn.textContent = '作废'
     btn.className = 'danger'
     btn.onclick = () => act(btn, 'revoke', item)
   }
   li.appendChild(btn)
+  // ## 「连接中继」的条件是**这把钥匙能不能连**，不是"当前状态是什么"（2026-12-05）
+  //
+  // 原来的写法把它挂在 'action === 'disconnect'' 分支里 ——
+  // 而那个分支只在**已经连着**时进得去。于是：
+  //
+  //     刚启用、还没连 → action 是 revoke → **永远看不到连接按钮**
+  //
+  // 而她正确指出的：连接是每把钥匙的能力，不是"当前是否在用"的附属。
+  if (item.status === 'active') li.appendChild(connectButton(item))
   return li
 }
 

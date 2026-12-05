@@ -346,6 +346,15 @@ export class BindApi {
       userName: verified.userName,
       displayName: verified.displayName,
       transports: verified.transports,
+      // **把这次绑定的中继地址写进凭据**（2026-12-05）
+      //
+      // 地址是每把钥匙各自的属性。不写的话：
+      //
+      //     面板显示「（未记录中继）」
+      //     「连接中继」取不到地址 → 按钮不出现
+      //
+      // 而 session 里明明有 —— 那是这次绑定验证过的地址。
+      serverOrigin: session.server,
     })
     // **验完才消费**：失败的那次不会浪费掉一次绑定机会。
     const consumed = this.sessions.consume(pendingId)

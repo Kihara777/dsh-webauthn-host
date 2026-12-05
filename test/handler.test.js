@@ -443,3 +443,25 @@ test('**面板脚本里每个被调用的函数都存在** —— 悬空引用�
     assert.equal(script.includes(gone), false, '面板脚本里还引用着已删除的 ' + gone)
   }
 })
+
+test('**「连接中继」按"能不能连"显示，不按"当前是否连着"**', () => {
+  // 2026-12-05 实机踩到：绑定完成后（active、未连接）**看不到连接按钮**。
+  //
+  // 原因：它挂在 action === 'disconnect' 分支里，而那个分支只在已经连着时进得去。
+  // 而连接是每把钥匙的能力，不是"当前是否在用"的附属。
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    assert.match(html, /if \(item\.status === 'active'\) li\.appendChild\(connectButton\(item\)\)/,
+      '连接按钮没有按 active 判断')
+  })
+})
+
+test('**绑定时把中继地址写进凭据** —— 否则那一条会显示「未记录中继」', () => {
+  const src = readFileSync(new URL('../src/bind-api.js', import.meta.url), 'utf8')
+  const at = src.indexOf('this.credentials.put({')
+  assert.ok(at > 0, '没找到 put')
+  const block = src.slice(at, at + 600)
+  assert.match(block, /serverOrigin: session\.server/, '绑定时没有写入中继地址')
+})
