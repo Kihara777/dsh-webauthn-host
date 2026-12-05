@@ -21,7 +21,17 @@
  * 首次绑定时用户还没有任何设备，因此不可能已登录 —— 那时唯一的
  * 可信来源是**物理在场**：请求来自回环地址。
  */
+import os from 'node:os'
 import { HostCredentialStore } from './src/host-credentials.js'
+
+/** 系统主机名 —— 取不到就空串，**不猜**。 */
+function hostnameOf() {
+  try {
+    return os.hostname()
+  } catch {
+    return ''
+  }
+}
 import { ActiveCredentials } from './src/account-tokens.js'
 import { BindingSessions } from './src/binding-sessions.js'
 import { BindApi } from './src/bind-api.js'
@@ -87,7 +97,15 @@ export function apply(ctx, config = {}) {
   })
   const admin = new AdminApi({ credentials, activeCredentials, bindApi, passkey, hostId })
 
-  const deps = { passkey, credentials, activeCredentials, sessions, bindApi, admin, hostId }
+  // ## 给人看的主机名（2026-12-05 她定的）
+  //
+  // 它进钥匙的「表示名」—— 人要在钥匙管理器里认出这是哪台机器。
+  // 而中继域名不用放进来：RP ID 那一行浏览器本来就会显示。
+  //
+  // 取不到系统主机名时留空，面板那边会退回「这台机器」。
+  const hostName = config.hostName ?? hostnameOf()
+
+  const deps = { passkey, credentials, activeCredentials, sessions, bindApi, admin, hostId, hostName }
 
   // 管理路由：**要求已登录**。它是动钥匙的地方，不该匿名可达。
   // **面板页本身匿名可达**（2026-11-28 实机踩到）。

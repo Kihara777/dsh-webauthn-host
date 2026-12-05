@@ -177,7 +177,11 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       // **把「这一页是谁」交给页面自己**（2026-12-05）。
       // 经中继转发时它是 `client` —— 那一页上不该出现换 hostId 这种动作。
-      res.end(renderPanel({ hostId: deps.hostId, pageKind: isClientPage(req) ? 'client' : 'host' }))
+      res.end(renderPanel({
+        hostId: deps.hostId,
+        hostName: deps.hostName ?? '',
+        pageKind: isClientPage(req) ? 'client' : 'host',
+      }))
       return undefined
     }
     // ── 重新生成 hostId（2026-12-05）─────────────────────────
@@ -311,7 +315,7 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
  * 反引号各写错过一次，每个都让整个 `<script>` 解析失败，而表现都是
  * 「按钮没反应」。没有转义层，就没有那类错。
  */
-export function renderPanel({ hostId, pageKind = 'host' }) {
+export function renderPanel({ hostId, hostName = '', pageKind = 'host' }) {
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   return '<!doctype html>\n<meta charset="utf-8">\n'
     + '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
@@ -346,6 +350,7 @@ export function renderPanel({ hostId, pageKind = 'host' }) {
     // 脚本据此决定露不露出「危险动作」。
     + 'var PAGE_KIND = ' + JSON.stringify(pageKind) + ';\n'
     + 'var HOST_ID = ' + JSON.stringify(hostId) + ';\n'
+    + 'var HOST_NAME = ' + JSON.stringify(hostName) + ';\n'
     + PANEL_SCRIPT
     + '</script>\n'
 }
@@ -652,10 +657,20 @@ function openBindDialog(prefill) {
  * 取不到就退回一个能认的字，别退回「新设备」那种什么也不说的。
  */
 function hostNameForLabel() {
-  var host = document.getElementById('hostName')
-  var text = host ? host.textContent : ''
-  text = (text || '').trim()
-  return text || '这台机器'
+  // ## 它取的是**主机名**，不是 hostId（2026-12-05 修）
+  //
+  // 原来读 '#hostName' —— 那个元素以前装主机名，而我把它挪到底部之后
+  // 装的是 **hostId**。于是钥匙的「表示名」成了一串 UUID：
+  //
+  //     表示名    ddb82700-0962-48fa-bf8b-83dc461269bb
+  //
+  // **人在钥匙管理器里认不出那是哪台机器。**
+  //
+  // 而中继域名不用放进来 —— RP ID 那一行浏览器本来就会显示。
+  // 所以「表示名」只该是主机名。
+  return (typeof HOST_NAME === 'string' && HOST_NAME.trim() !== '')
+    ? HOST_NAME.trim()
+    : '这台机器'
 }
 
 /**

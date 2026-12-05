@@ -465,3 +465,19 @@ test('**绑定时把中继地址写进凭据** —— 否则那一条会显示�
   const block = src.slice(at, at + 600)
   assert.match(block, /serverOrigin: session\.server/, '绑定时没有写入中继地址')
 })
+
+test('**钥匙的表示名是主机名，不是 hostId**', () => {
+  // 2026-12-05 实机：钥匙里显示的是 `ddb82700-0962-…` 一串 UUID，
+  // 人认不出是哪台机器。
+  //
+  // 原因：hostNameForLabel 读 `#hostName` —— 那个元素以前装主机名，
+  // 被我挪到底部之后装的是 **hostId**。
+  //
+  // 而中继域名不用放进来：RP ID 那一行浏览器本来就会显示。
+  const src = readFileSync(new URL('../src/handler.js', import.meta.url), 'utf8')
+  const at = src.indexOf('function hostNameForLabel()')
+  assert.ok(at > 0, '没找到 hostNameForLabel')
+  const block = src.slice(at, at + 900)
+  assert.match(block, /HOST_NAME/, '没有取主机名')
+  assert.equal(/getElementById\('hostName'\)/.test(block), false, '还在读那个装着 hostId 的元素')
+})
