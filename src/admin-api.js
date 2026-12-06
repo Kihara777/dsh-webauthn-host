@@ -388,8 +388,21 @@ export class AdminApi {
     if (verified.userHandle !== undefined) {
       const expected = userHandleForHostId(this.hostId)
       if (verified.userHandle !== expected) {
-        // **这把钥匙不是这台机器的** —— 该说清楚，而不是拿着它去登记。
-        return { ok: false, code: 'CREDENTIAL_MISMATCH' }
+        // ## 换过身份之后，旧钥匙的 userHandle 必然对不上（2026-12-06）
+        //
+        // 而那条凭据仍在库里（**换身份只清本机凭据，不删钥匙里的记录**）。
+        // 它的 `userName` 是旧 hostId，而 `userHandle` 是从旧 hostId 派生的。
+        //
+        // 于是这里要**说清是什么事**：这把钥匙属于更早的一个身份，
+        // 它需要重新绑定 —— 而不是含糊的「不匹配」。
+        return {
+          ok: false,
+          code: 'CREDENTIAL_STALE_IDENTITY',
+          detail: {
+            credentialUserName: this.credentials.get(verified.credentialId)?.userName ?? null,
+            currentHostId: this.hostId,
+          },
+        }
       }
     }
 
