@@ -276,9 +276,12 @@ export class PasskeyService {
       return {
         ok: false,
         code: 'UNKNOWN_CREDENTIAL',
+        // **`this.credentials` 是 Map**（userHandle → 记录），不是凭据库 ——
+        // 上一版在这里写了 `.list()`，于是每一次「查不到」都变成 500。
+        // 拿它的 key 就够了：那里面全是它认识的 credentialId。
         detail: {
           returned: credentialId,
-          known: this.credentials.list().map((c) => c.credentialId),
+          known: Array.from(this.credentials.keys()),
         },
       }
     }
