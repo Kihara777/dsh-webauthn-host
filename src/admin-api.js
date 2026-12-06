@@ -439,7 +439,7 @@ export class AdminApi {
       return { ok: false, code: 'RELAY_UNREACHABLE', detail: String(error).slice(0, 160) }
     }
 
-    const grant = await this.relayRegisterGrant({ relayToken: accountToken })
+    const grant = await this.relayRegisterGrant({ relayToken: accountToken, hostId })
     if (!grant.ok) return grant
     // **remember 一路传到底** —— 用户勾的选择不能在中途丢掉。
     const reg = await this.relayRegister({ relayToken: accountToken, hostId, identityKey, remember })
@@ -573,7 +573,7 @@ export class AdminApi {
    * 中继那边会拿 token 里的 credentialId 去查 userHandle ——
    * 也就是**用哪把钥匙登录的，就登记哪台机器**。
    */
-  async relayRegisterGrant({ relayToken }) {
+  async relayRegisterGrant({ relayToken, hostId }) {
     // **记下中继的原始回应**（2026-12-06）—— 诊断用。
     // 一个错误码被透传上来时，我需要知道它来自哪条路径、
     // 中继到底回了什么，而不是继续猜。
@@ -591,7 +591,11 @@ export class AdminApi {
     try {
       const res = await fetch(server.replace(/\/$/, '') + '/api/webauthn/devices/grant', {
         method: 'POST',
-        headers: { authorization: `Bearer ${relayToken}` },
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${relayToken}` },
+        // **hostId 由 host 自己带上去**（2026-12-06）。
+        // 中继不查任何库 —— 它用 sha256(hostId) 算出 userHandle，纯计算。
+        // 之前它靠 credentialId 反查公钥库，而那库重启就空。
+        body: JSON.stringify({ hostId }),
       })
       const text = await res.text()
       if (!res.ok) {
