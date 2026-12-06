@@ -563,3 +563,20 @@ test('**读取时统一取 origin** —— 老数据带路径也能用', () => {
   assert.ok(at > 0, '没有统一取 origin')
   assert.match(src.slice(at, at + 400), /new URL\(raw\)\.origin/, '没有取 origin')
 })
+
+test('**回跳处理必须真的被调用** —— 定义了没人调等于没有', () => {
+  // 2026-12-06 实机：连接中继跳回来之后**页面一动不动**。
+  //
+  // 而 `handleConnectReturn` 早就写好了 —— **从来没人调用它**。
+  //
+  // 这是当天第三次「写了但不生效」：put 写了而 session 没存、
+  // 传了 server 而 create 不收、函数写好了而没人调。
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    // 定义在，调用也在
+    assert.match(html, /async function handleConnectReturn/, '没有定义回跳处理')
+    assert.match(html, /await handleConnectReturn\(\)/, '回跳处理没被调用')
+  })
+})

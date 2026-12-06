@@ -389,6 +389,7 @@ function row(item) {
   name.textContent = item.name || '未命名设备'
   const meta = document.createElement('div')
   meta.className = 'meta'
+  meta.style.whiteSpace = 'pre-line'
   // ## 每把钥匙显示它自己的中继（2026-12-05）
   //
   // 地址是这条凭据的属性，不是全局设置。所以它跟着这一行显示 ——
@@ -398,7 +399,8 @@ function row(item) {
     // **只显示域名**（她说的）：'https://dsh.g41.moe/api/webauthn/bind/page'
     // 在列表里太长，而人需要知道的只是「哪台中继」。
     // 完整值仍在数据里 —— 显示是显示，存储是存储。
-    + (item.serverOrigin ? ' · ' + relayHostOf(item.serverOrigin) : ' · （未记录中继）')
+    // **地址放第二行**（她说的）：和 userName 挤一行读着累。
+    + (item.serverOrigin ? '\n' + relayHostOf(item.serverOrigin) : ' · （未记录中继）')
   grow.appendChild(name)
   grow.appendChild(meta)
   li.appendChild(grow)
@@ -1014,5 +1016,27 @@ api('GET', 'server')
   .catch(function () { /* 取不到就不预填，不影响其它 */ })
   .then(function () { bindBlock.hidden = false })
 
-refresh().catch((e) => log('✘ 读取设备列表失败：' + e.message, 'bad'))
+// ## 先看是不是从某个授权页跳回来的（2026-12-06 修）
+//
+// 'handleConnectReturn' 早就写好了，而**从来没有人调用它** ——
+// 于是「连接中继」跳到中继、碰完钥匙、跳回来之后，
+// 那个 '#asm=' 没人处理，页面一动不动。
+//
+// **这是今天第三次「写了但不生效」**：
+//     put 写了 session.server，而 session 没存
+//     传了 server: base，而 create 不收
+//     函数写好了，而没人调用
+//
+// 顺序有意义：先处理回跳，正常刷新放后面 —— 回跳那条路自己会刷新。
+;(async function boot() {
+  var handled = false
+  try {
+    handled = await handleConnectReturn()
+  } catch (e) {
+    log('✘ 处理连接回调失败：' + e.message, 'bad')
+    handled = true
+  }
+  if (handled) return
+  await refresh().catch((e) => log('✘ 读取设备列表失败：' + e.message, 'bad'))
+})()
 `
