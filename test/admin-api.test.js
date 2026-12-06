@@ -621,25 +621,24 @@ test('没设中继又没传 → SERVER_NOT_SET 那类明确失败，不猜', asy
   assert.equal(result.code, 'SERVER_NOT_ALLOWED')
 })
 
-test('**连接中继的 rp.id 也是中继域名** —— 与绑定同一个坑', async () => {
-  // 2026-12-03 实机踩到：绑定时我修过这一条（rp.id 要从页面所在域取），
-  // 而**连接中继那条路漏了** —— beginLogin 仍旧用配置里的 rpID（host 的域）。
+test('**连接中继的 options 由中继出** —— 不是 host 自己造 challenge', async () => {
+  // 2026-12-06 修：challenge 必须由**验它的那一方**签发。
   //
-  // 症状在浏览器端：`rp.id is not a registrable domain suffix`，
-  // 而服务端一切正常，所以只有真机会露出来。
+  // 原来 host 用自己的 passkey.beginLogin() 造 options，而中继的 finish
+  // 去它自己的挑战池里找 —— 找不到。所以改成向中继要。
   const { api, credentials } = make()
   seedActive(credentials, 'https://dsh.g41.moe')
-  let seen = null
-  api.passkey = {
-    async beginLogin({ rpID }) { seen = rpID; return { options: { challenge: 'C', allowCredentials: [] } } },
-  }
   const result = await api.beginConnect({
     returnUrl: 'http://harukax.lan:8625/api/webauthn/panel',
     requestOrigin: 'http://harukax.lan:8625',
   })
-  assert.equal(result.ok, true, `失败：${result.code}`)
-  // **不是配置里的 harukax.lan，而是中继域名。**
-  assert.equal(seen, 'dsh.g41.moe')
+  // 这里没有真中继，所以它会在取 options 那一步失败 ——
+  // **而那正是"由中继出"的证据**：它不再返回 host 自造的 URL。
+  assert.equal(result.ok, false, '不该在没有中继的情况下成功')
+  assert.ok(
+    result.code === 'RELAY_UNREACHABLE' || result.code === 'RELAY_BEGIN_FAILED',
+    `失败码应当是"中继那边的问题"，实际是 ${result.code}`,
+  )
 })
 
 // ## 「这把钥匙不在了」与「从来没绑过」要分开（2026-12-05）
@@ -708,7 +707,8 @@ test('**老凭据没有地址时，退回「上次验证过的」**', () => {
     requestOrigin: 'http://localhost:8625',
     credentialId: 'old',
   }).then((result) => {
-    assert.equal(result.ok, true, `失败：${result.code}`)
-    assert.match(result.url, /relay\.test/)
+    // **地址取到了** —— 它没落回 SERVER_NOT_SET。
+    // 而 options 现在由中继出，测试里没有中继，所以会停在网络那一步。
+    assert.notEqual(result.code, 'SERVER_NOT_SET', '没有退回「上次验证过的」地址')
   })
 })

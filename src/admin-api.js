@@ -320,18 +320,34 @@ export class AdminApi {
     if (!isAllowedReturnUrl(returnUrl, requestOrigin)) {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
     }
-    // **rpID 是中继域名的 hostname** —— 登录页跑在那边。
-    // 与绑定那条路**同一个道理**：rp.id 必须等于页面所在域，
-    // 而不是 host 自己的域。我修了绑定那条、漏了这条。
-    const rpID = new URL(server).hostname
-    const { options } = await this.passkey.beginLogin({ rpID })
+    // ## **options 由中继出**（2026-12-06 修）
+    //
+    // 原来这里用 host 自己的 `passkey.beginLogin()` 生成 challenge，
+    // 而中继的 `finish` 会去**它自己的挑战池**里找那一个 —— 找不到。
+    //
+    // 也就是说：challenge 必须由**验它的那一方**签发。
+    // 这是「中继出 challenge、中继验证」那条原始设计的落点，
+    // 而我一直在 host 这边造它。
+    const base = server.replace(/\/$/, '')
+    let options
+    try {
+      const res = await fetch(base + '/api/webauthn/login/begin', { method: 'POST' })
+      const text = await res.text()
+      if (!res.ok) {
+        let code = 'RELAY_BEGIN_FAILED'
+        try { code = JSON.parse(text).error.code ?? code } catch { /* 非 JSON 用默认 */ }
+        return { ok: false, code, detail: text.slice(0, 200) }
+      }
+      options = JSON.parse(text)
+    } catch (error) {
+      return { ok: false, code: 'RELAY_UNREACHABLE', detail: String(error).slice(0, 160) }
+    }
     const pendingId = this.connectSessionsApi.create({
       returnUrl,
       // **challenge 就在 options 里** —— 记下来是为了 complete 时比对。
       challenge: options.challenge,
       server,
     })
-    const base = server.replace(/\/$/, '')
     const encoded = Buffer.from(JSON.stringify(options), 'utf8').toString('base64url')
     // **一切能藏的都在 fragment 里**：pendingId、options、回调地址。
     //
@@ -406,24 +422,45 @@ export class AdminApi {
       }
     }
 
-    return this.#registerWithRelay({ server: entry.server, hostId: this.hostId, identityKey, verifiedCredentialId: verified.credentialId, remember })
+    return this.#registerWithRelay({
+      server: entry.server,
+      hostId: this.hostId,
+      identityKey,
+      verifiedCredentialId: verified.credentialId,
+      remember,
+      // **assertion 要一起带过去** —— 中继那边的登录得靠它验一次，
+      // 而它只接受「验过的钥匙」，不接受「报个 credentialId 就要 token」。
+      assertion: credential,
+    })
   }
 
   /** 走完「拿账号 token → register-grant → register」那三步。 */
-  async #registerWithRelay({ server, hostId, identityKey, verifiedCredentialId, remember = false }) {
+  async #registerWithRelay({ server, hostId, identityKey, verifiedCredentialId, remember = false, assertion }) {
     const base = server.replace(/\/$/, '')
-    // 中继的账号登录：我们要的是账号 token，而它的来源是同一把钥匙。
+    // ## 中继登录：走 **passkey/finish**，不是 /login/session（2026-12-06 修）
+    //
+    // `/login/session` 是**密码登录**那条（它查 email / password）。
+    // 而我们要的是「用这把已经验过的钥匙换一个账号 token」——
+    // 中继那边对应的端点是 `login/finish`：它再验一次 assertion，
+    // 然后调 `login({ passkeyAccount, credentialId })` 签出 token。
+    //
+    // 之前这里调 password 那条，于是永远 401 —— 而 host 把它报成
+    // RELAY_LOGIN_REJECTED，看起来像「钥匙被拒」，其实是**打错了端点**。
     let accountToken
     try {
-      const res = await fetch(base + '/api/webauthn/login/session', {
+      const res = await fetch(base + '/api/webauthn/login/finish', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        // **中继靠 credentialId 认出这是哪把钥匙** —— 它据此返回带 credentialId 的 token。
-        // **credentialId 来自刚才那次 host 本地验证** —— 不是凭据库里的猜测。
-        body: JSON.stringify({ credentialId: verifiedCredentialId, deviceId: hostId }),
+        // **把 assertion 原样交过去** —— 中继要用它验一次。
+        body: JSON.stringify({ credential: assertion }),
       })
-      if (!res.ok) return { ok: false, code: 'RELAY_LOGIN_REJECTED', status: res.status }
-      accountToken = (await res.json()).token
+      const text = await res.text()
+      if (!res.ok) {
+        let code = 'RELAY_LOGIN_REJECTED'
+        try { code = JSON.parse(text).error.code ?? code } catch { /* 非 JSON 用默认 */ }
+        return { ok: false, code, status: res.status, detail: text.slice(0, 200) }
+      }
+      accountToken = JSON.parse(text).token
     } catch (error) {
       return { ok: false, code: 'RELAY_UNREACHABLE', detail: String(error).slice(0, 160) }
     }
