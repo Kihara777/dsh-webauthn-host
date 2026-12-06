@@ -439,7 +439,17 @@ export class AdminApi {
       return { ok: false, code: 'RELAY_UNREACHABLE', detail: String(error).slice(0, 160) }
     }
 
-    const grant = await this.relayRegisterGrant({ relayToken: accountToken, hostId })
+    // **把这把钥匙的公钥交给中继** —— 它以后要用它验登录。
+    // 取不到就交空：那一次中继记不下，而下次连接会再交一遍（它不覆盖已存在的）。
+    const entryForKey = this.credentials.get(verifiedCredentialId)
+    const key = entryForKey === undefined
+      ? undefined
+      : {
+          credentialId: entryForKey.credentialId,
+          publicKey: entryForKey.publicKey,
+          transports: entryForKey.transports ?? [],
+        }
+    const grant = await this.relayRegisterGrant({ relayToken: accountToken, hostId, key })
     if (!grant.ok) return grant
     // **remember 一路传到底** —— 用户勾的选择不能在中途丢掉。
     const reg = await this.relayRegister({ relayToken: accountToken, hostId, identityKey, remember })
@@ -573,7 +583,7 @@ export class AdminApi {
    * 中继那边会拿 token 里的 credentialId 去查 userHandle ——
    * 也就是**用哪把钥匙登录的，就登记哪台机器**。
    */
-  async relayRegisterGrant({ relayToken, hostId }) {
+  async relayRegisterGrant({ relayToken, hostId, key }) {
     // **记下中继的原始回应**（2026-12-06）—— 诊断用。
     // 一个错误码被透传上来时，我需要知道它来自哪条路径、
     // 中继到底回了什么，而不是继续猜。
@@ -594,8 +604,11 @@ export class AdminApi {
         headers: { 'content-type': 'application/json', authorization: `Bearer ${relayToken}` },
         // **hostId 由 host 自己带上去**（2026-12-06）。
         // 中继不查任何库 —— 它用 sha256(hostId) 算出 userHandle，纯计算。
-        // 之前它靠 credentialId 反查公钥库，而那库重启就空。
-        body: JSON.stringify({ hostId }),
+        //
+        // **钥匙也在这里交给中继**（2026-12-07）：
+        // 绑定只在 host 这边发生，而中继要验「登录的人是本人」，
+        // 就得有那把钥匙的公钥。首次连接时交一次，之后它自己存着。
+        body: JSON.stringify({ hostId, ...(key === undefined ? {} : { key }) }),
       })
       const text = await res.text()
       if (!res.ok) {
