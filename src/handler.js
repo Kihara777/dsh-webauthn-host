@@ -523,9 +523,16 @@ async function loadServerInfo() {
 }
 
 async function refresh() {
-  // **先问中继支不支持自动登录**，再渲染列表 ——
-  // 顺序反了的话复选框会先按「不支持」画出来，然后不更新。
-  await loadServerInfo()
+  // ## 每一条子请求单独失败，不许连带整块列表（2026-12-06）
+  //
+  // 之前 'await loadServerInfo()' 一抛，refresh 就中断 ——
+  // **列表一条都不渲染**，看起来像「凭据全没了」。
+  // 而凭据文件里明明还在。
+  try {
+    await loadServerInfo()
+  } catch (e) {
+    log('✘ 读取中继能力失败：' + e.message, 'bad')
+  }
   // 取「上次验证过的地址」，供绑定浮窗预填。**它不参与任何绑定决策。**
   try {
     var srv = await api('GET', 'server')
