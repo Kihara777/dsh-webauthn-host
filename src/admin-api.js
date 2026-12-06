@@ -331,7 +331,25 @@ export class AdminApi {
     const base = server.replace(/\/$/, '')
     let options
     try {
-      const res = await fetch(base + '/api/webauthn/login/begin', { method: 'POST' })
+      // **顺手把钥匙交上去**（2026-12-07）：
+      // 中继要验「登录的人是本人」，就得有那把公钥。而它不能在绑定阶段拿到
+      // （绑定不经过中继），所以在这条链最早的入口交一次。
+      //
+      // 中继不验证这一份的真实性 —— 「这把钥匙属于这台 host」是 host 的判断。
+      // **用 entry** —— 它就是这次连接选中的那把（credentialId 缺省时是唯一可用的那把）。
+      const credentialForRelay = entry
+      const res = await fetch(base + '/api/webauthn/login/begin', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(credentialForRelay === undefined ? {} : {
+          key: {
+            credentialId: credentialForRelay.credentialId,
+            publicKey: credentialForRelay.publicKey,
+            transports: credentialForRelay.transports ?? [],
+            hostId: this.hostId,
+          },
+        }),
+      })
       const text = await res.text()
       if (!res.ok) {
         let code = 'RELAY_BEGIN_FAILED'

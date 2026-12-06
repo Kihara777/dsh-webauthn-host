@@ -626,19 +626,41 @@ test('**连接中继的 options 由中继出** —— 不是 host 自己造 chal
   //
   // 原来 host 用自己的 passkey.beginLogin() 造 options，而中继的 finish
   // 去它自己的挑战池里找 —— 找不到。所以改成向中继要。
+  //
+  // **2026-12-07 补**：现在这条路上还要把钥匙交给中继（它要验登录），
+  // 所以判据看的是「它确实向 `/login/begin` 发了请求」，而不是
+  // 「没有中继时它失败」（测试里 fetch 被别处替换过，那条不稳）。
   const { api, credentials } = make()
   seedActive(credentials, 'https://dsh.g41.moe')
-  const result = await api.beginConnect({
-    returnUrl: 'http://harukax.lan:8625/api/webauthn/panel',
-    requestOrigin: 'http://harukax.lan:8625',
-  })
-  // 这里没有真中继，所以它会在取 options 那一步失败 ——
-  // **而那正是"由中继出"的证据**：它不再返回 host 自造的 URL。
-  assert.equal(result.ok, false, '不该在没有中继的情况下成功')
-  assert.ok(
-    result.code === 'RELAY_UNREACHABLE' || result.code === 'RELAY_BEGIN_FAILED',
-    `失败码应当是"中继那边的问题"，实际是 ${result.code}`,
-  )
+
+  const calls = []
+  const original = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: init?.body })
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ challenge: 'C', allowCredentials: [], rpId: 'dsh.g41.moe' }),
+      json: async () => ({ challenge: 'C', allowCredentials: [], rpId: 'dsh.g41.moe' }),
+    }
+  }
+  try {
+    await api.beginConnect({
+      returnUrl: 'http://harukax.lan:8625/api/webauthn/panel',
+      requestOrigin: 'http://harukax.lan:8625',
+    })
+  } finally {
+    globalThis.fetch = original
+  }
+
+  const begin = calls.find((c) => c.url.endsWith('/api/webauthn/login/begin'))
+  assert.ok(begin !== undefined, '没有向中继要 options')
+
+  // **并且把钥匙交了上去** —— 中继要验登录，就得有那把公钥。
+  const sent = JSON.parse(begin.body ?? '{}')
+  assert.ok(sent.key !== undefined, 'begin 没有带上钥匙')
+  assert.equal(typeof sent.key.publicKey, 'string', '公钥没带上')
+  assert.equal(typeof sent.key.credentialId, 'string', 'credentialId 没带上')
 })
 
 // ## 「这把钥匙不在了」与「从来没绑过」要分开（2026-12-05）
