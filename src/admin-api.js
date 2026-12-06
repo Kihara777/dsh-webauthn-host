@@ -370,7 +370,14 @@ export class AdminApi {
 
     // host 自己验 —— 用同一份 challenge（记在会话里）
     const verified = await this.passkey.finishLogin({ response: credential })
-    if (!verified.ok) return { ok: false, code: verified.code ?? 'VERIFICATION_FAILED' }
+    if (!verified.ok) {
+      // **把 detail 一并交给页面** —— 诊断要用它。
+      return {
+        ok: false,
+        code: verified.code ?? 'VERIFICATION_FAILED',
+        ...(verified.detail === undefined ? {} : { detail: verified.detail }),
+      }
+    }
     if (verified.userHandle !== undefined) {
       const expected = userHandleForHostId(this.hostId)
       if (verified.userHandle !== expected) {

@@ -409,6 +409,9 @@ async function api(method, path, body) {
     }
     if (!res.ok || data.ok === false) {
       entry.code = data.code || ('HTTP ' + res.status)
+      // **把 detail 一起记着** —— 有些错误码本身查不出原因，
+      // 而 detail 里带着「回传的是什么、库里有什么」那种关键对照。
+      if (data.detail !== undefined) entry.detail = data.detail
       RECENT_CALLS.push(entry)
       if (RECENT_CALLS.length > 20) RECENT_CALLS.shift()
       throw new Error(entry.code)
@@ -914,7 +917,8 @@ function openDiagnostics() {
       var c = RECENT_CALLS[j]
       lines.push('  ' + c.at + '  ' + c.method + ' ' + c.path
         + '  →  ' + c.status + '  ' + (c.code || 'ok')
-        + (c.bodyPreview ? '  body=' + c.bodyPreview.replace(/\s+/g, ' ').slice(0, 120) : ''))
+        + (c.bodyPreview ? '  body=' + c.bodyPreview.replace(/\s+/g, ' ').slice(0, 120) : '')
+        + (c.detail === undefined ? '' : '\n      detail=' + JSON.stringify(c.detail)))
     }
   }
   lines.push('')

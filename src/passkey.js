@@ -268,7 +268,20 @@ export class PasskeyService {
 
     const credentialId = response.id
     const stored = this.credentials.get(credentialId)
-    if (stored === undefined) return { ok: false, code: 'UNKNOWN_CREDENTIAL' }
+    if (stored === undefined) {
+      // ## 查不到时把两边都说出来（2026-12-06）
+      //
+      // 只回一个 UNKNOWN_CREDENTIAL 没法查：到底是钥匙回传的 id 不对，
+      // 还是库里那条被换掉了？**两个都列出来，一眼就能看出。**
+      return {
+        ok: false,
+        code: 'UNKNOWN_CREDENTIAL',
+        detail: {
+          returned: credentialId,
+          known: this.credentials.list().map((c) => c.credentialId),
+        },
+      }
+    }
 
     let verification
     try {
