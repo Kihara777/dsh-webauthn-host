@@ -45,6 +45,9 @@ before(async () => {
       BIND: '127.0.0.1',
       STRIP_PREFIX: '',
       CREDENTIALS_PATH: join(dir, 'creds.json'),
+      // **登记表也要指到临时目录** —— 它现在落盘了，不指的话会写进
+      // 中继仓库的 ./data/devices.json，而那是生产文件。
+      DSH_DEVICE_STORE: join(dir, 'devices.json'),
       // **测试里必须开密码登录** —— 那是这套脚本拿 token 的唯一方式。
       PROBE_ACCOUNT: ACCOUNT,
       PROBE_PASSWORD: PASSWORD,
