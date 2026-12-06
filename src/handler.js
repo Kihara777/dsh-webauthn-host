@@ -820,10 +820,19 @@ async function handleConnectReturn() {
     var credential = JSON.parse(new TextDecoder().decode(fromB64url(encoded)))
     var done = await api('POST', 'connect/complete', { pendingId: pendingId, credential: credential })
     log('✔ 已登记到中继，设备 token 已保存', 'ok')
-    // **刷新列表** —— 连接状态显示在每把钥匙那一行上。
-    await refresh()
   } catch (e) {
     log('✘ ' + e.message, 'bad')
+  }
+  // ## **成功失败都要刷新**（2026-12-06 修）
+  //
+  // 之前失败那条路直接 return，**列表一次都没重渲染** ——
+  // 于是界面上停在「没有绑定任何设备」，而凭据其实还在。
+  //
+  // 诊断里看得很清楚：那次 refresh 的 'GET devices' **根本没发出**。
+  try {
+    await refresh()
+  } catch (e) {
+    log('✘ 刷新列表失败：' + e.message, 'bad')
   }
   return true
 }

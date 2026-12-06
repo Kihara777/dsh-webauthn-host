@@ -611,3 +611,21 @@ test('**响应非 JSON 时不要抛「Unexpected end of JSON input」**', () => 
     assert.match(html, /await res\.text\(\)/, '还是直接 res.json()')
   })
 })
+
+test('**连接失败时也要刷新列表** —— 否则界面停在「没有绑定任何设备」', () => {
+  // 2026-12-06 诊断里看得很清楚：那一次 refresh 的 `GET devices`
+  // **根本没发出** —— 因为失败那条路直接 return 了。
+  //
+  // 于是界面停在「没有绑定任何设备」，而凭据其实还在。
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    const at = html.indexOf('async function handleConnectReturn')
+    const block = html.slice(at, at + 1600)
+    // 刷新在 try/catch **之外**
+    const catchAt = block.indexOf('} catch (e) {')
+    const refreshAt = block.indexOf('await refresh()')
+    assert.ok(refreshAt > catchAt, '刷新仍在 catch 之内或之前就 return 了')
+  })
+})
