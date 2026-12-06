@@ -463,7 +463,7 @@ test('**绑定时把中继地址写进凭据** —— 否则那一条会显示�
   const src = readFileSync(new URL('../src/bind-api.js', import.meta.url), 'utf8')
   const at = src.indexOf('this.credentials.put({')
   assert.ok(at > 0, '没找到 put')
-  const block = src.slice(at, at + 600)
+  const block = src.slice(at, at + 2000)
   assert.match(block, /serverOrigin: session\.server/, '绑定时没有写入中继地址')
 })
 
@@ -505,8 +505,8 @@ test('**绑定会话里要存中继地址** —— 否则 put 时取到 undefine
   const src = readFileSync(new URL('../src/bind-api.js', import.meta.url), 'utf8')
   const at = src.indexOf('const session = this.sessions.create({')
   assert.ok(at > 0, '没找到会话创建')
-  const block = src.slice(at, at + 600)
-  assert.match(block, /server: base/, '会话里没有存中继地址')
+  const block = src.slice(at, at + 2000)
+  assert.match(block, /server: new URL\(base\)\.origin/, '会话里存的不是 origin')
   // 而 put 要真的从会话里取
   const putAt = src.indexOf('this.credentials.put({')
   assert.match(src.slice(putAt, putAt + 700), /serverOrigin: session\.server/, 'put 没有写 serverOrigin')
@@ -525,4 +525,16 @@ test('**列表项允许换行，按钮与文字都不许被挤成竖条**', () =
     assert.match(html, /li > button \{ flex:0 0 auto \}/, '按钮没有锁住宽度')
     assert.match(html, /overflow-wrap:anywhere/, '长标识不能断行')
   })
+})
+
+test('**凭据里存的是中继 origin，不是跳转地址**', () => {
+  // 2026-12-06 实机：记录成 `https://dsh.g41.moe/api/webauthn/bind/page`，
+  // 而 beginConnect 在后面再接 `/api/webauthn/login/page` —— 于是拼成
+  //     /api/webauthn/bind/page/api/webauthn/login/page → NOT_IMPLEMENTED
+  //
+  // **凭据记的是「这台中继是谁」，不是「跳转地址」。**
+  const src = readFileSync(new URL('../src/bind-api.js', import.meta.url), 'utf8')
+  const at = src.indexOf('this.credentials.put({')
+  assert.match(src.slice(at, at + 900), /serverOrigin: session\.server/, 'put 没写 serverOrigin')
+  assert.match(src, /server: new URL\(base\)\.origin/, 'session 里存的不是 origin')
 })

@@ -5,6 +5,7 @@
  * pendingId 完成一次绑定，而 host 事后看不出来。
  */
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { BindingSessions, BINDING_TTL_MS } from '.././src/binding-sessions.js'
 
@@ -122,4 +123,16 @@ test('**create 要保留 server** —— 解构时不在参数里的字段会被
     hostId: 'h', returnUrl: 'http://x/y', label: 'l', challenge: 'c', server: 'https://relay.test',
   })
   assert.equal(session.server, 'https://relay.test', 'server 被丢掉了')
+})
+
+test('**凭据里只记中继的 origin** —— 不带路径', () => {
+  // 2026-12-06 实机：记录成了
+  //     https://dsh.g41.moe/api/webauthn/bind/page
+  // 而 beginConnect 在后面再接登录路径 →
+  //     …/bind/page/api/webauthn/login/page → NOT_IMPLEMENTED
+  //
+  // 凭据记的是「这台中继是谁」，不是「跳转地址」。
+  const src = readFileSync(new URL('../src/bind-api.js', import.meta.url), 'utf8')
+  const at = src.indexOf('server: new URL(base).origin')
+  assert.ok(at > 0, '没有存 origin')
 })

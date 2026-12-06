@@ -171,8 +171,17 @@ export class BindApi {
       // 而 session 里**从来没存过 server** —— 于是那个字段一直是 undefined，
       // 新绑定照样显示「(未记录中继)」。
       //
-      // 一个「写了但不生效」的修复：症状没变，而代码看起来是对的。
-      server: base,
+      // ## 存的是**中继的 origin**，不是那个完整跳转地址（2026-12-06）
+      //
+      // `base` 是 `#resolveServer` 返回的**带路径**的跳转地址
+      // （…/api/webauthn/bind/page）。而凭据里该记的是「这台中继是谁」。
+      //
+      // 混用的后果：`beginConnect` 在它后面再拼登录路径，于是
+      //
+      //     /api/webauthn/bind/page/api/webauthn/login/page
+      //
+      // ——NOT_IMPLEMENTED。
+      server: new URL(base).origin,
     })
     // userHandle 要留着 —— complete 时校验用。
     session.userHandle = userHandle
