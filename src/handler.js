@@ -189,6 +189,12 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
     // **只在 host 页面上允许**：它等于换身份，而远端的持有者不该有这个权。
     // 页面那边不显示是一层，这里再拒一次是另一层 ——
     // **界面上的隐藏不是权限**。
+    if (method === 'POST' && path === '/unregister') {
+      // **注销登记**（2026-12-07）：与「断开」不同 —— 它让本机忘掉
+      // 自己在中继那边登记过。下次要重新走一遍登记流程。
+      const result = await deps.admin.unregister()
+      return json(res, result.ok ? 200 : 409, result)
+    }
     if (method === 'POST' && path === '/identity/regenerate') {
       if (isClientPage(req)) {
         return json(res, 403, { ok: false, code: 'HOST_PAGE_ONLY' })
@@ -502,6 +508,35 @@ function row(item) {
   if (item.status === 'active') {
     if (item.serverOrigin) {
       li.appendChild(connectButton(item))
+      // ## 「已登记」与「注销登记」（2026-12-07 她定的 B+C）
+      //
+      // 登记是一次性动作 —— 做完没有持续状态，所以它**不是**"已连接"。
+      // 而它确实发生了，界面就该说出来；而说得出就配得上一个撤回的办法。
+      //
+      // 那个办法是「注销登记」，不是「断开」：断开断的是 socket，
+      // 而这条路上没有 socket。
+      if (item.registered === true) {
+        var tag = document.createElement('span')
+        tag.className = 'meta'
+        tag.style.cssText = 'color:#6c6;margin-left:.5rem'
+        tag.textContent = '已在中继登记'
+        var unreg = document.createElement('button')
+        unreg.textContent = '注销登记'
+        unreg.style.marginLeft = '.5rem'
+        unreg.onclick = async function () {
+          unreg.disabled = true
+          try {
+            await api('POST', 'unregister', {})
+            log('✔ 已注销登记 —— 这台机器不再认为自己登记过。下次要重新走一遍。', 'ok')
+            await refresh()
+          } catch (e) {
+            log('✘ ' + e.message, 'bad')
+            unreg.disabled = false
+          }
+        }
+        li.appendChild(tag)
+        li.appendChild(unreg)
+      }
     } else {
       // ## 没有记录中继的凭据连不上（2026-12-06）
       //

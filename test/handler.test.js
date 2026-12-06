@@ -645,3 +645,23 @@ test('**host 不再自己验这次 assertion** —— 验它的是中继', () =>
   assert.equal(/passkey\.finishLogin/.test(code), false, 'completeConnect 仍在自验')
   assert.match(block, /assertion: credential/, '没有把 assertion 交给中继')
 })
+
+test('**「已登记」是个可见状态，且配得上一个撤回办法**', () => {
+  // 2026-12-07 她说的：连接成功之后界面没有任何标识，也没有断开选项。
+  //
+  // 根子是把「登记」和「连接」混了：登记是一次性动作，做完没有持续状态，
+  // 所以它不在 activeCredentials 里 —— 而界面上就该有别的说法。
+  //
+  // 她定的是 B+C：
+  //     B  界面说清「已登记」，而「断开」留给真正的连接
+  //     C  撤回是独立的「注销登记」，不是「断开」
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    assert.match(html, /item\.registered === true/, '没有把已登记显示出来')
+    assert.match(html, /已在中继登记/, '没有那句说明')
+    assert.match(html, /注销登记/, '没有撤回的办法')
+  })
+})
+

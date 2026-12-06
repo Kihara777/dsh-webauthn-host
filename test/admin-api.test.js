@@ -734,3 +734,15 @@ test('**老凭据没有地址时，退回「上次验证过的」**', () => {
     assert.notEqual(result.code, 'SERVER_NOT_SET', '没有退回「上次验证过的」地址')
   })
 })
+
+test('**注销登记不动 socket** —— 它清的是本机那份记录', async () => {
+  // 2026-12-07 她定的 C：「注销登记」是独立动作，不是「断开」。
+  // 断开断的是 socket，而这条路上没有 socket。
+  const { api, credentials } = make()
+  credentials.setDeviceToken('tok')
+  const result = await api.unregister()
+  assert.equal(result.ok, true)
+  assert.equal(credentials.getDeviceToken(), undefined, '设备 token 没被清掉')
+  // 再注销一次：说清状态，不是崩
+  assert.equal((await api.unregister()).code, 'NOT_REGISTERED')
+})

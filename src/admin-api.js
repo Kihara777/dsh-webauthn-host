@@ -109,7 +109,20 @@ export class AdminApi {
         // **每把钥匙自己的中继**（2026-12-05）—— 地址是这条凭据的属性，
         // 不是全局设置，所以面板要能逐行显示它。
         serverOrigin: entry.serverOrigin ?? null,
-        // **每行只有一个动作**：待激活 = 启用，正在用 = 断开，其余 = 作废。
+        // ## **「已登记」不是「已连接」**（2026-12-07 她定的 B+C）
+        //
+        // 登记是一次性动作：它告诉中继「这台机器是谁」，做完就没有持续状态。
+        // 而 `active` 说的是「此刻有 socket 连着」—— 两件事不能混。
+        //
+        // 所以这里多给一个字段，让界面能说清：
+        //
+        //     registered   已经在中继那边登记过（有设备 token）
+        //     active       此刻有连接
+        //
+        // 而动作仍然是那个「按你能不能做来决定」的：
+        // 待激活 → 启用，连着 → 断开，其余 → 作废。
+        registered: this.credentials.getDeviceToken() !== undefined,
+        // **每行只有一个主动作**：待激活 = 启用，正在用 = 断开，其余 = 作废。
         action: pending ? 'activate' : (active ? 'disconnect' : 'revoke'),
       }
     })
@@ -424,6 +437,28 @@ export class AdminApi {
       remember,
       assertion: credential,
     })
+  }
+
+  /**
+   * **注销登记**（2026-12-07）—— 与「断开」是两件事。
+   *
+   *     断开    有 socket 时断掉那条连接（随时可以再连）
+   *     注销    让中继忘掉这台机器（下次要重新走一遍登记）
+   *
+   * 而它们共用一个前提：**这是本机主动做的，不依赖外部**。
+   * 登记录在 host 本地的 `deviceToken` 上，清掉它就等于「本机不再认为自己登记过」。
+   *
+   * 中继那边呢？它的设备表里有这台机器 —— 但那不影响安全性：
+   * 没有 token 就开不了隧道，那条登记是个孤儿。
+   * **而「删掉别人的记录」需要对方的授权，那不该由本地动作顺手做。**
+   */
+  async unregister() {
+    const token = this.credentials.getDeviceToken()
+    if (token === undefined) {
+      return { ok: false, code: 'NOT_REGISTERED', hint: '这台机器还没有在中继那边登记。' }
+    }
+    this.credentials.setDeviceToken(null)
+    return { ok: true }
   }
 
   /** 走完「拿账号 token → register-grant → register」那三步。 */
