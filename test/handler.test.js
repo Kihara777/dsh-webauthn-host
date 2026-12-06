@@ -580,3 +580,34 @@ test('**回跳处理必须真的被调用** —— 定义了没人调等于没�
     assert.match(html, /await handleConnectReturn\(\)/, '回跳处理没被调用')
   })
 })
+
+test('**有「导出诊断信息」入口** —— 她不方便开控制台', () => {
+  // 2026-12-06 她提的：页面上要有一个导出调试信息的按钮。
+  //
+  // 它导出的东西包括**最近的请求记录** —— 那才是我要的
+  // 「哪个端点返回了什么码」。
+  //
+  // **记录里没有 body**：attestation 之类的敏感东西不该出现在
+  // 一份会被复制粘贴的文本里。
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    assert.match(html, /function openDiagnostics/, '没有诊断浮窗')
+    assert.match(html, /导出诊断信息/, '没有入口按钮')
+    assert.match(html, /RECENT_CALLS/, '没有请求记录')
+    // 记录只看路径与码，不记 body
+    assert.match(html, /entry\.code = data\.code/, '没有记错误码')
+  })
+})
+
+test('**响应非 JSON 时不要抛「Unexpected end of JSON input」**', () => {
+  // 那个报错会掩盖真正的原因：502 的 HTML 错误页、空响应体……
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    assert.match(html, /NON_JSON_RESPONSE/, '没有区分「非 JSON 响应」')
+    assert.match(html, /await res\.text\(\)/, '还是直接 res.json()')
+  })
+})

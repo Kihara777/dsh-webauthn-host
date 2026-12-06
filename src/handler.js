@@ -368,15 +368,57 @@ const log = (msg, cls) => {
   out.innerHTML += (cls ? '<span class="' + cls + '">' + msg + '</span>' : msg) + String.fromCharCode(10)
 }
 
+/**
+ * 最近的请求记录 —— **诊断用**（2026-12-06）。
+ *
+ * 她提的：不方便开控制台，那就让页面自己记着、能导出来。
+ * 记的是路径、方法、状态码、错误码 —— **不记 body**：
+ * 那里可能有 attestation 之类的敏感东西。
+ */
+var RECENT_CALLS = []
+/** 最近一次拿到的凭据列表 —— 诊断要原样导出它。 */
+var lastDevices = []
+
 async function api(method, path, body) {
-  const res = await fetch('/api/webauthn/' + path, {
-    method: method,
-    headers: { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  const data = await res.json()
-  if (!res.ok || data.ok === false) throw new Error(data.code || ('HTTP ' + res.status))
-  return data
+  var entry = { at: new Date().toISOString(), method: method, path: path, status: null, code: null }
+  try {
+    const res = await fetch('/api/webauthn/' + path, {
+      method: method,
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    entry.status = res.status
+    // **响应可能不是 JSON**（例如 502 的 HTML 错误页）——
+    // 直接 res.json() 会抛 "Unexpected end of JSON input"，而那个报错
+    // 掩盖了真正的问题。所以先读文本，再尝试解析。
+    var text = await res.text()
+    var data
+    try {
+      data = JSON.parse(text)
+    } catch (parseError) {
+      entry.code = 'NON_JSON_RESPONSE'
+      entry.bodyPreview = text.slice(0, 200)
+      RECENT_CALLS.push(entry)
+      if (RECENT_CALLS.length > 20) RECENT_CALLS.shift()
+      throw new Error('NON_JSON_RESPONSE')
+    }
+    if (!res.ok || data.ok === false) {
+      entry.code = data.code || ('HTTP ' + res.status)
+      RECENT_CALLS.push(entry)
+      if (RECENT_CALLS.length > 20) RECENT_CALLS.shift()
+      throw new Error(entry.code)
+    }
+    RECENT_CALLS.push(entry)
+    if (RECENT_CALLS.length > 20) RECENT_CALLS.shift()
+    return data
+  } catch (error) {
+    if (entry.code === null) {
+      entry.code = 'NETWORK'
+      RECENT_CALLS.push(entry)
+      if (RECENT_CALLS.length > 20) RECENT_CALLS.shift()
+    }
+    throw error
+  }
 }
 
 function row(item) {
@@ -539,6 +581,7 @@ async function refresh() {
     lastVerifiedServer = srv.server && srv.server.origin ? srv.server.origin : ''
   } catch (e) { /* 取不到就不预填 */ }
   const data = await api('GET', 'devices')
+  lastDevices = Array.isArray(data.devices) ? data.devices : []
   listEl.innerHTML = ''
   if (data.devices.length === 0) {
     const li = document.createElement('li')
@@ -813,6 +856,110 @@ function showWaiting() {
  * 'PAGE_KIND === 'client'' 时（经中继转发的页面）**整块按钮都不渲染**。
  * 而那只是第一层 —— 服务端也会拒（见 /identity/regenerate）。
  */
+/**
+ * 「导出诊断信息」—— 她提的（2026-12-06）。
+ *
+ * 她不方便开控制台，所以让页面自己把该看的东西整理出来：
+ *
+ *     页面身份 / hostId / 凭据列表 / 最近的请求 / 环境
+ *
+ * **请求记录里没有 body** —— attestation 之类的敏感东西不该出现在
+ * 一份会被复制粘贴的文本里。
+ */
+function openDiagnostics() {
+  var lines = []
+  lines.push('== dsh-webauthn-host 诊断 ==')
+  lines.push('时间: ' + new Date().toISOString())
+  lines.push('页面身份: ' + PAGE_KIND)
+  lines.push('hostId: ' + HOST_ID)
+  lines.push('主机名: ' + HOST_NAME)
+  lines.push('')
+  lines.push('== 凭据 ==')
+  if (lastDevices.length === 0) {
+    lines.push('  (空)')
+  } else {
+    for (var i = 0; i < lastDevices.length; i++) {
+      var d = lastDevices[i]
+      lines.push('  [' + i + '] name=' + (d.name || '(无)'))
+      lines.push('      status=' + d.status + ' action=' + d.action
+        + ' active=' + (d.active === true))
+      lines.push('      serverOrigin=' + (d.serverOrigin || '(空)'))
+      lines.push('      userName=' + d.userName)
+      lines.push('      credentialId=' + d.credentialId)
+    }
+  }
+  lines.push('')
+  lines.push('== 最近的请求（新→旧）==')
+  if (RECENT_CALLS.length === 0) {
+    lines.push('  (还没有请求)')
+  } else {
+    for (var j = RECENT_CALLS.length - 1; j >= 0; j--) {
+      var c = RECENT_CALLS[j]
+      lines.push('  ' + c.at + '  ' + c.method + ' ' + c.path
+        + '  →  ' + c.status + '  ' + (c.code || 'ok')
+        + (c.bodyPreview ? '  body=' + c.bodyPreview.replace(/\s+/g, ' ').slice(0, 120) : ''))
+    }
+  }
+  lines.push('')
+  lines.push('== 环境 ==')
+  lines.push('  UA: ' + navigator.userAgent)
+  lines.push('  location: ' + location.href.split('#')[0])
+  lines.push('  origin: ' + location.origin)
+
+  var text = lines.join('\n')
+  var wrap = document.createElement('div')
+  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);'
+    + 'display:flex;align-items:center;justify-content:center;z-index:999'
+  var box = document.createElement('div')
+  box.style.cssText = 'background:#1b1b1b;border:1px solid #333;border-radius:.6rem;'
+    + 'padding:1rem;width:min(46rem,94vw);max-height:80vh;display:flex;flex-direction:column'
+  var title = document.createElement('div')
+  title.textContent = '诊断信息'
+  title.style.cssText = 'font-weight:500;margin-bottom:.5rem'
+  var pre = document.createElement('pre')
+  pre.textContent = text
+  pre.style.cssText = 'flex:1;overflow:auto;margin:0;font-size:.8rem;line-height:1.5'
+  var row = document.createElement('div')
+  row.style.cssText = 'margin-top:.7rem;display:flex;gap:.5rem'
+  var copy = document.createElement('button')
+  copy.textContent = '复制全部'
+  copy.onclick = function () {
+    // **navigator.clipboard 需要安全上下文** —— 本机 http 上不可用，
+    // 所以退回 select + execCommand 那条老路。
+    try {
+      var range = document.createRange()
+      range.selectNodeContents(pre)
+      var sel = window.getSelection()
+      sel.removeAllRanges()
+      sel.addRange(range)
+      var ok = document.execCommand('copy')
+      copy.textContent = ok ? '已复制' : '请长按手动选择'
+    } catch (e) {
+      copy.textContent = '请长按手动选择'
+    }
+  }
+  var download = document.createElement('button')
+  download.textContent = '下载 .txt'
+  download.onclick = function () {
+    var blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+    var a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = 'dsh-webauthn-diagnostics.txt'
+    a.click()
+  }
+  var close = document.createElement('button')
+  close.textContent = '关闭'
+  close.onclick = function () { wrap.remove() }
+  row.appendChild(copy)
+  row.appendChild(download)
+  row.appendChild(close)
+  box.appendChild(title)
+  box.appendChild(pre)
+  box.appendChild(row)
+  wrap.appendChild(box)
+  document.body.appendChild(wrap)
+}
+
 function renderIdentity() {
   var block = document.getElementById('identityBlock')
   if (block === null) return
@@ -843,6 +990,15 @@ function renderIdentity() {
   var wrap = document.createElement('p')
   wrap.appendChild(btn)
   block.appendChild(wrap)
+
+  // **诊断入口**（2026-12-06）：她不方便开控制台，
+  // 所以让页面自己把该看的东西整理出来。
+  var diagRow = document.createElement('p')
+  var diag = document.createElement('button')
+  diag.textContent = '导出诊断信息'
+  diag.onclick = function () { openDiagnostics() }
+  diagRow.appendChild(diag)
+  block.appendChild(diagRow)
 }
 
 /**
