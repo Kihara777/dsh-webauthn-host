@@ -395,7 +395,10 @@ function row(item) {
   // 一眼能看出「这把钥匙连的是哪台」。
   meta.textContent = (item.status !== 'active' ? '○ 待激活 · ' : (item.active ? '● 正在连接 · ' : ''))
     + (item.userName || item.credentialId)
-    + (item.serverOrigin ? ' · ' + item.serverOrigin : ' · （未记录中继）')
+    // **只显示域名**（她说的）：'https://dsh.g41.moe/api/webauthn/bind/page'
+    // 在列表里太长，而人需要知道的只是「哪台中继」。
+    // 完整值仍在数据里 —— 显示是显示，存储是存储。
+    + (item.serverOrigin ? ' · ' + relayHostOf(item.serverOrigin) : ' · （未记录中继）')
   grow.appendChild(name)
   grow.appendChild(meta)
   li.appendChild(grow)
@@ -680,6 +683,22 @@ function openBindDialog(prefill) {
  * 它是**给人看的**，与 hostId（身份）无关。
  * 取不到就退回一个能认的字，别退回「新设备」那种什么也不说的。
  */
+/**
+ * 从记录的中继地址里取出**主机名**。
+ *
+ * 列表里要的是「哪台中继」，而不是完整 URL ——
+ * 'https://dsh.g41.moe/api/webauthn/bind/page' 那一长串读不动。
+ *
+ * 取不出主机名时**原样返回**：宁可显示得丑，也不要显示一个猜出来的东西。
+ */
+function relayHostOf(raw) {
+  try {
+    return new URL(raw).host
+  } catch {
+    return raw
+  }
+}
+
 function hostNameForLabel() {
   // ## 它取的是**主机名**，不是 hostId（2026-12-05 修）
   //

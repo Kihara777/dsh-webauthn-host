@@ -538,3 +538,28 @@ test('**凭据里存的是中继 origin，不是跳转地址**', () => {
   assert.match(src.slice(at, at + 900), /serverOrigin: session\.server/, 'put 没写 serverOrigin')
   assert.match(src, /server: new URL\(base\)\.origin/, 'session 里存的不是 origin')
 })
+
+test('**列表里只显示中继的域名**，不显示完整 URL', () => {
+  // 2026-12-06 她说的：`https://dsh.g41.moe/api/webauthn/bind/page`
+  // 只需要显示为 `dsh.g41.moe`。
+  //
+  // **显示是显示，存储是存储** —— 完整值仍留在数据里。
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    assert.match(html, /function relayHostOf/, '没有取主机名的函数')
+    assert.match(html, /relayHostOf\(item\.serverOrigin\)/, '列表没有用主机名显示')
+  })
+})
+
+test('**读取时统一取 origin** —— 老数据带路径也能用', () => {
+  // 有一版把完整跳转地址存进了这个字段，于是 beginConnect 在那后面
+  // 再接登录路径 → 拼两遍 → NOT_IMPLEMENTED。
+  //
+  // 读取时一律取 origin：新数据本来就是，老数据被这一步修正。
+  const src = readFileSync(new URL('../src/admin-api.js', import.meta.url), 'utf8')
+  const at = src.indexOf("const raw = entry.serverOrigin")
+  assert.ok(at > 0, '没有统一取 origin')
+  assert.match(src.slice(at, at + 400), /new URL\(raw\)\.origin/, '没有取 origin')
+})

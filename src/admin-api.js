@@ -292,18 +292,26 @@ export class AdminApi {
     if (entry.status !== 'active') {
       return { ok: false, code: 'CREDENTIAL_PENDING', credentialId: entry.credentialId }
     }
-    // ## 老凭据的出路（2026-12-05）
+    // ## 老凭据的出路（2026-12-05，2026-12-06 补一处）
     //
     // 「地址随凭据走」是 12-05 才定的，在那之前绑定的凭据没有 `serverOrigin`。
     // 而它们本来是有中继的 —— 地址记在那一格「上次验证过的」里。
     //
-    // 所以：**凭据上没有地址时，退回那一格。**
-    // 而那只对老凭据发生一次 —— 新的绑定一定带着自己的地址。
+    // **第二处补的是 12-06 的坑**：有一版把**完整跳转地址**
+    // （…/api/webauthn/bind/page）存进了这条字段，而它该只是 origin。
+    // 于是 beginConnect 在它后面再接登录路径，拼成
     //
-    // 这不算把地址重新变回"全局默认值"：新凭据永远走自己的那份，
-    // 只有历史凭据才落到这条兜底上。
-    const server = entry.serverOrigin ?? this.credentials.getServer()?.origin ?? undefined
-    if (server === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
+    //     /api/webauthn/bind/page/api/webauthn/login/page   → NOT_IMPLEMENTED
+    //
+    // 所以这里**一律取 origin**：新数据本来就是 origin，老数据被这一步修正。
+    const raw = entry.serverOrigin ?? this.credentials.getServer()?.origin ?? undefined
+    if (raw === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
+    let server
+    try {
+      server = new URL(raw).origin
+    } catch {
+      return { ok: false, code: 'SERVER_NOT_SET' }
+    }
     if (!isAllowedReturnUrl(returnUrl, requestOrigin)) {
       return { ok: false, code: 'RETURN_URL_NOT_ALLOWED' }
     }
