@@ -369,7 +369,14 @@ export class AdminApi {
     if (entry === undefined) return { ok: false, code: 'UNKNOWN_PENDING' }
 
     // host 自己验 —— 用同一份 challenge（记在会话里）
-    const verified = await this.passkey.finishLogin({ response: credential })
+    // **用这次连接的中继域名** —— 登录就发生在那边。
+    // `entry.server` 是 beginConnect 记下的那个 origin。
+    const serverUrl = new URL(entry.server)
+    const verified = await this.passkey.finishLogin({
+      response: credential,
+      expectedOrigin: serverUrl.origin,
+      expectedRPID: serverUrl.hostname,
+    })
     if (!verified.ok) {
       // **把 detail 一并交给页面** —— 诊断要用它。
       return {

@@ -629,3 +629,28 @@ test('**连接失败时也要刷新列表** —— 否则界面停在「没有�
     assert.ok(refreshAt > catchAt, '刷新仍在 catch 之内或之前就 return 了')
   })
 })
+
+test('**验证时用中继的 origin，不是 host 自己的**', () => {
+  // 2026-12-06 诊断：
+  //   Unexpected response origin "https://dsh.g41.moe",
+  //   expected one of: http://harukax.lan:8625
+  //
+  // 登录发生在**中继的域名**下，而 finishLogin 拿 `this.origin`
+  // （host 自己的部署地址）去比对 —— 必然失败。
+  //
+  // **这与 rpID 是同一类问题**：beginLogin 修过一次，finishLogin 漏了。
+  const passkey = readFileSync(new URL('../src/passkey.js', import.meta.url), 'utf8')
+  assert.match(passkey, /async finishLogin\(\{ response, expectedOrigin, expectedRPID \}\)/,
+    'finishLogin 不收 origin/rpID')
+
+  // 两处调用都要把中继那边的值传进去
+  const admin = readFileSync(new URL('../src/admin-api.js', import.meta.url), 'utf8')
+  const adminAt = admin.indexOf('this.passkey.finishLogin({')
+  assert.match(admin.slice(adminAt, adminAt + 400), /expectedOrigin: serverUrl\.origin/,
+    'completeConnect 没传中继 origin')
+
+  const bind = readFileSync(new URL('../src/bind-api.js', import.meta.url), 'utf8')
+  const bindAt = bind.indexOf('this.passkey.finishLogin({')
+  assert.match(bind.slice(bindAt, bindAt + 400), /expectedOrigin: session\.expectedOrigin/,
+    'authorize 没传会话里的 origin')
+})

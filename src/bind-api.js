@@ -263,7 +263,12 @@ export class BindApi {
   async authorize({ pendingId, assertion }) {
     const session = this.sessions.get(pendingId)
     if (session === undefined) return { ok: false, code: 'UNKNOWN_OR_EXPIRED' }
-    const verified = await this.passkey.finishLogin({ response: assertion })
+    // **授权也发生在中继域名下** —— 用会话里记着的那两个值。
+    const verified = await this.passkey.finishLogin({
+      response: assertion,
+      expectedOrigin: session.expectedOrigin,
+      expectedRPID: session.rpID,
+    })
     if (!verified.ok) return { ok: false, code: verified.code ?? 'VERIFICATION_FAILED' }
     // **必须验证过的那把凭据确实属于本 host** —— 否则拿别处的钥匙也能授权。
     const entry = this.credentials.get(verified.credentialId)

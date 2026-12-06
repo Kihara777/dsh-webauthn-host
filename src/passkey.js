@@ -261,7 +261,7 @@ export class PasskeyService {
    *
    * **counter 必须单调递增** —— 不增说明这把钥匙被克隆过（或有人在重放）。
    */
-  async finishLogin({ response }) {
+  async finishLogin({ response, expectedOrigin, expectedRPID }) {
     const clientData = JSON.parse(Buffer.from(response.response.clientDataJSON, 'base64url').toString('utf8'))
     const consumed = this.#consumeChallenge(clientData.challenge, 'authentication')
     if (!consumed.ok) return { ok: false, code: 'INVALID_CHALLENGE', detail: consumed.reason }
@@ -288,8 +288,17 @@ export class PasskeyService {
       verification = await verifyAuthenticationResponse({
         response,
         expectedChallenge: clientData.challenge,
-        expectedOrigin: this.origin,
-        expectedRPID: this.rpID,
+        // ## **由调用方给**（2026-12-06）
+        //
+        // 登录发生在**中继的域名**下（dsh.g41.moe），而 `this.origin` 是
+        // host 自己的部署地址（harukax.lan:8625）—— 拿它去比对必然失败。
+        //
+        // 这与 rpID 是同一类问题，而我在 `beginLogin` 里修过一次，
+        // **`finishLogin` 这条漏了**。判据现在钉住两处一致。
+        //
+        // 不传时退回 `this.origin` —— 那是「本机自测」的形态。
+        expectedOrigin: expectedOrigin ?? this.origin,
+        expectedRPID: expectedRPID ?? this.rpID,
         requireUserVerification: false,
         credential: {
           id: stored.id,
