@@ -630,27 +630,18 @@ test('**连接失败时也要刷新列表** —— 否则界面停在「没有�
   })
 })
 
-test('**验证时用中继的 origin，不是 host 自己的**', () => {
-  // 2026-12-06 诊断：
-  //   Unexpected response origin "https://dsh.g41.moe",
-  //   expected one of: http://harukax.lan:8625
+test('**host 不再自己验这次 assertion** —— 验它的是中继', () => {
+  // 2026-12-06：options 由中继出，所以 assertion 里的 challenge 是中继的，
+  // host 的挑战池里没有它 →
+  //     INVALID_CHALLENGE, detail="unknown_challenge"
   //
-  // 登录发生在**中继的域名**下，而 finishLogin 拿 `this.origin`
-  // （host 自己的部署地址）去比对 —— 必然失败。
-  //
-  // **这与 rpID 是同一类问题**：beginLogin 修过一次，finishLogin 漏了。
-  const passkey = readFileSync(new URL('../src/passkey.js', import.meta.url), 'utf8')
-  assert.match(passkey, /async finishLogin\(\{ response, expectedOrigin, expectedRPID \}\)/,
-    'finishLogin 不收 origin/rpID')
-
-  // 两处调用都要把中继那边的值传进去
-  const admin = readFileSync(new URL('../src/admin-api.js', import.meta.url), 'utf8')
-  const adminAt = admin.indexOf('this.passkey.finishLogin({')
-  assert.match(admin.slice(adminAt, adminAt + 400), /expectedOrigin: serverUrl\.origin/,
-    'completeConnect 没传中继 origin')
-
-  const bind = readFileSync(new URL('../src/bind-api.js', import.meta.url), 'utf8')
-  const bindAt = bind.indexOf('this.passkey.finishLogin({')
-  assert.match(bind.slice(bindAt, bindAt + 400), /expectedOrigin: session\.expectedOrigin/,
-    'authorize 没传会话里的 origin')
+  // 也就是说 host 不该再验一遍：它把 assertion 交给中继，
+  // 「这把钥匙属于这台机器」由下一跳的 devices/grant 保证。
+  const src = readFileSync(new URL('../src/admin-api.js', import.meta.url), 'utf8')
+  const at = src.indexOf('async completeConnect(')
+  const block = src.slice(at, at + 2000)
+  // **跳过注释**：解释里正写着 passkey.finishLogin。这个坑今天踩了三次。
+  const code = block.split('\n').filter((l) => !l.trim().startsWith('//') && !l.trim().startsWith('*')).join('\n')
+  assert.equal(/passkey\.finishLogin/.test(code), false, 'completeConnect 仍在自验')
+  assert.match(block, /assertion: credential/, '没有把 assertion 交给中继')
 })

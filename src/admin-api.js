@@ -384,52 +384,26 @@ export class AdminApi {
     const entry = this.connectSessionsApi.consume(pendingId)
     if (entry === undefined) return { ok: false, code: 'UNKNOWN_PENDING' }
 
-    // host 自己验 —— 用同一份 challenge（记在会话里）
-    // **用这次连接的中继域名** —— 登录就发生在那边。
-    // `entry.server` 是 beginConnect 记下的那个 origin。
-    const serverUrl = new URL(entry.server)
-    const verified = await this.passkey.finishLogin({
-      response: credential,
-      expectedOrigin: serverUrl.origin,
-      expectedRPID: serverUrl.hostname,
-    })
-    if (!verified.ok) {
-      // **把 detail 一并交给页面** —— 诊断要用它。
-      return {
-        ok: false,
-        code: verified.code ?? 'VERIFICATION_FAILED',
-        ...(verified.detail === undefined ? {} : { detail: verified.detail }),
-      }
-    }
-    if (verified.userHandle !== undefined) {
-      const expected = userHandleForHostId(this.hostId)
-      if (verified.userHandle !== expected) {
-        // ## 换过身份之后，旧钥匙的 userHandle 必然对不上（2026-12-06）
-        //
-        // 而那条凭据仍在库里（**换身份只清本机凭据，不删钥匙里的记录**）。
-        // 它的 `userName` 是旧 hostId，而 `userHandle` 是从旧 hostId 派生的。
-        //
-        // 于是这里要**说清是什么事**：这把钥匙属于更早的一个身份，
-        // 它需要重新绑定 —— 而不是含糊的「不匹配」。
-        return {
-          ok: false,
-          code: 'CREDENTIAL_STALE_IDENTITY',
-          detail: {
-            credentialUserName: this.credentials.get(verified.credentialId)?.userName ?? null,
-            currentHostId: this.hostId,
-          },
-        }
-      }
-    }
-
+    // ## **host 不再自己验这一次**（2026-12-06 修）
+    //
+    // 上一版让 host 用 `passkey.finishLogin` 再验一遍 —— 而 options
+    // 现在由**中继**出，所以 assertion 里的 challenge 是**中继的**，
+    // host 的挑战池里没有它：
+    //
+    //     INVALID_CHALLENGE, detail="unknown_challenge"
+    //
+    // 也就是说：**验它的是中继**。host 这边该做的是把它交过去，
+    // 让中继验完给出 token；host 只信「中继说验过了」。
+    //
+    // 那把钥匙确实来自这台机器这件事，由下一跳的 `devices/grant` 保证：
+    // 中继用 credentialId 反推 userHandle，再和已登记的 host 对上。
+    const verifiedCredentialId = credential.id ?? credential.rawId ?? null
     return this.#registerWithRelay({
       server: entry.server,
       hostId: this.hostId,
       identityKey,
-      verifiedCredentialId: verified.credentialId,
+      verifiedCredentialId,
       remember,
-      // **assertion 要一起带过去** —— 中继那边的登录得靠它验一次，
-      // 而它只接受「验过的钥匙」，不接受「报个 credentialId 就要 token」。
       assertion: credential,
     })
   }
