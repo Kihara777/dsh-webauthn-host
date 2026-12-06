@@ -77,6 +77,11 @@ export class AdminApi {
    * 而**服务端自己也要按同一份判断拒绝**（见 `revoke` / `disconnect`）。
    * 只做前者是「假装的锁」。
    */
+  /** 中继交互的原始记录 —— **只在诊断里用**，不含密钥材料。 */
+  getRelayTrace() {
+    return Array.isArray(this.relayTrace) ? this.relayTrace.slice() : []
+  }
+
   list() {
     const items = this.credentials.list()
     const byId = new Map(items.map((c) => [c.credentialId, c]))
@@ -531,6 +536,14 @@ export class AdminApi {
    * 也就是**用哪把钥匙登录的，就登记哪台机器**。
    */
   async relayRegisterGrant({ relayToken }) {
+    // **记下中继的原始回应**（2026-12-06）—— 诊断用。
+    // 一个错误码被透传上来时，我需要知道它来自哪条路径、
+    // 中继到底回了什么，而不是继续猜。
+    const trace = (this.relayTrace ??= [])
+    const note = (entry) => {
+      trace.push(entry)
+      if (trace.length > 10) trace.shift()
+    }
     // **中继地址来自凭据库**（用户在面板上填的那份）。
     const server = this.credentials.getServer()?.origin
     if (server === undefined) return { ok: false, code: 'SERVER_NOT_SET' }
@@ -548,6 +561,8 @@ export class AdminApi {
         // 404 是「这把钥匙没有对应的 host」，两种处置不同。
         let code = 'RELAY_REJECTED'
         try { code = JSON.parse(text).error.code ?? code } catch { /* 不是 JSON 就用默认 */ }
+        note({ at: new Date().toISOString(), url: 'devices/grant', status: res.status,
+          code: code, body: text.slice(0, 300) })
         return { ok: false, code, status: res.status }
       }
       return { ok: true, ...JSON.parse(text) }

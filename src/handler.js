@@ -196,6 +196,11 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
       const result = await deps.admin.regenerateHostId()
       return json(res, result.ok ? 200 : 409, result)
     }
+    if (method === 'GET' && path === '/relay-trace') {
+      // **中继交互的原始记录**（2026-12-06）—— 诊断用。
+      // 它解释「那个透传上来的错误码到底来自哪」。
+      return json(res, 200, { ok: true, trace: deps.admin.getRelayTrace() })
+    }
     if (method === 'GET' && path === '/server') {
       return json(res, 200, { ok: true, server: deps.admin.currentServer() })
     }
@@ -875,6 +880,9 @@ function showWaiting() {
  * **请求记录里没有 body** —— attestation 之类的敏感东西不该出现在
  * 一份会被复制粘贴的文本里。
  */
+/** 最近一次拉到的中继交互记录 —— 诊断要原样带出来。 */
+var relayTraceCache = []
+
 function openDiagnostics() {
   var lines = []
   lines.push('== dsh-webauthn-host 诊断 ==')
@@ -907,6 +915,17 @@ function openDiagnostics() {
       lines.push('  ' + c.at + '  ' + c.method + ' ' + c.path
         + '  →  ' + c.status + '  ' + (c.code || 'ok')
         + (c.bodyPreview ? '  body=' + c.bodyPreview.replace(/\s+/g, ' ').slice(0, 120) : ''))
+    }
+  }
+  lines.push('')
+  lines.push('== 中继交互（新→旧）==')
+  if (relayTraceCache.length === 0) {
+    lines.push('  (没有记录)')
+  } else {
+    for (var k = relayTraceCache.length - 1; k >= 0; k--) {
+      var rt = relayTraceCache[k]
+      lines.push('  ' + rt.at + '  ' + rt.url + '  →  ' + rt.status + '  ' + rt.code)
+      if (rt.body) lines.push('      body=' + String(rt.body).replace(/\s+/g, ' ').slice(0, 200))
     }
   }
   lines.push('')
@@ -1005,7 +1024,16 @@ function renderIdentity() {
   var diagRow = document.createElement('p')
   var diag = document.createElement('button')
   diag.textContent = '导出诊断信息'
-  diag.onclick = function () { openDiagnostics() }
+  // **先取中继交互记录再打开** —— 那份记录能解释透传上来的错误码。
+  diag.onclick = async function () {
+    try {
+      var r = await api('GET', 'relay-trace')
+      relayTraceCache = Array.isArray(r.trace) ? r.trace : []
+    } catch (e) {
+      relayTraceCache = []
+    }
+    openDiagnostics()
+  }
   diagRow.appendChild(diag)
   block.appendChild(diagRow)
 }
