@@ -254,6 +254,10 @@ const path = url.pathname.replace(/^\/api\/webauthn/, '') || '/'
         pendingId: body.pendingId,
         credential: body.credential,
         identityKey: body.identityKey,
+        // **用户勾的「自动登录」要一路传到底**（2026-12-07）。
+        // 中途丢掉的话，那台机器重启后还是退回「登录过期」，
+        // 而用户以为自己勾过了 —— 那是最容易让人怀疑自己的一次。
+        remember: body.remember === true,
       })
       return json(res, result.ok ? 200 : 400, result)
     }
@@ -827,14 +831,17 @@ function hostNameForLabel() {
  * 只有「这把钥匙当前是不是那把在用的」。
  */
 function connectButton(item) {
+  var wrap = document.createElement('span')
+
   var btn = document.createElement('button')
   btn.textContent = '连接中继'
   btn.style.marginLeft = '.5rem'
   btn.onclick = async function () {
     btn.disabled = true
     try {
-      // **options 由 host 出，页面只是搬运** —— 中继看不到任何数据。
-      // 中继地址随之带过去：它属于这把钥匙。
+      // **记住这个勾选**：它会一路传到中继，决定它存不存这次会话。
+      window.__rememberChoice = box.checked
+      remainingRemember = box.checked
       var result = await api('POST', 'connect/begin', {
         returnUrl: location.origin + '/api/webauthn/panel',
         credentialId: item.credentialId,
@@ -845,7 +852,30 @@ function connectButton(item) {
       btn.disabled = false
     }
   }
-  return btn
+
+  // ## 「自动登录」要能在这里选（2026-12-07）
+  //
+  // 原来它只出现在「启用」那一行（待激活的凭据）。而「连接中继」是
+  // 另一条路 —— 从这条路进去的人**根本没机会选**，于是永远不持久。
+  //
+  // 而能不能选取决于中继支不支持（/info 的 autoLoginAvailable）：
+  // 不支持时置灰并说明。**让用户勾一个存不住的东西，是界面在说谎。**
+  var label = document.createElement('label')
+  label.style.cssText = 'margin-left:.6rem;font-size:.9rem;color:#aaa;cursor:pointer'
+  var box = document.createElement('input')
+  box.type = 'checkbox'
+  box.disabled = !serverAutoLoginAvailable
+  box.style.marginRight = '.3rem'
+  label.appendChild(box)
+  label.appendChild(document.createTextNode('自动登录'))
+  if (!serverAutoLoginAvailable) {
+    label.title = '这台中继不保存会话，勾了也不会留住'
+    label.style.cursor = 'default'
+  }
+
+  wrap.appendChild(btn)
+  wrap.appendChild(label)
+  return wrap
 }
 
 /** 处理从浏览器跳回时带来的 '#token='。 */
@@ -861,7 +891,13 @@ async function handleConnectReturn() {
   try {
     // assertion 从 fragment 解出来 —— 它从没经过中继的网络栈。
     var credential = JSON.parse(new TextDecoder().decode(fromB64url(encoded)))
-    var done = await api('POST', 'connect/complete', { pendingId: pendingId, credential: credential })
+    // **勾的选择要回到这边** —— 跳转后页面重载了，所以它存在
+    // 内存变量 remainingRemember 里（同一次会话内不会丢）。
+    var done = await api('POST', 'connect/complete', {
+      pendingId: pendingId,
+      credential: credential,
+      remember: remainingRemember === true,
+    })
     log('✔ 已登记到中继，设备 token 已保存', 'ok')
   } catch (e) {
     log('✘ ' + e.message, 'bad')
@@ -920,6 +956,8 @@ function showWaiting() {
  */
 /** 最近一次拉到的中继交互记录 —— 诊断要原样带出来。 */
 var relayTraceCache = []
+/** 用户在「连接中继」旁勾的「自动登录」—— 跳转后回来要用。 */
+var remainingRemember = false
 
 function openDiagnostics() {
   var lines = []

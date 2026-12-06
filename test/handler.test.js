@@ -665,3 +665,21 @@ test('**「已登记」是个可见状态，且配得上一个撤回办法**', (
   })
 })
 
+
+test('**「连接中继」旁边能勾自动登录，且勾的选择会传下去**', () => {
+  // 2026-12-07 她说的：该测试自动登录了。
+  //
+  // 原来那个勾选框只出现在「启用」那一行 —— 而从「连接中继」进去的人
+  // **根本没机会选**，于是永远不持久，而中继的能力表明明写着支持。
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    const at = html.indexOf('function connectButton(')
+    const block = html.slice(at, at + 2200)
+    assert.match(block, /自动登录/, '连接按钮旁边没有自动登录')
+    assert.match(block, /serverAutoLoginAvailable/, '没有按中继能力决定能不能勾')
+    // 勾的选择要一路传到 complete
+    assert.match(html, /remember: remainingRemember === true/, '勾的选择没传到 complete')
+  })
+})
