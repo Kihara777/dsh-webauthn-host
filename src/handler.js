@@ -444,6 +444,8 @@ function row(item) {
   if (item.active) li.className = 'active'
   const grow = document.createElement('div')
   grow.className = 'grow'
+  // **信息占满一整行**（她说的）：按钮挪到它下面去。
+  grow.style.flexBasis = '100%'
   const name = document.createElement('div')
   name.className = 'name'
   name.textContent = item.name || '未命名设备'
@@ -500,7 +502,18 @@ function row(item) {
     btn.className = 'danger'
     btn.onclick = () => act(btn, 'revoke', item)
   }
-  li.appendChild(btn)
+  // ## 动作收成一行（2026-12-07 她说的）
+  //
+  // 原来按钮和信息挤在同一行，窄屏上互相压。现在：
+  //
+  //     信息    一整行
+  //     动作    它下面单独一行，功能相近的并列
+  //
+  // **并列的是同一类动作**：连接/断开是一类，注销/作废是另一类。
+  var actions = document.createElement('div')
+  actions.style.cssText = 'flex-basis:100%;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-top:.2rem'
+  actions.appendChild(btn)
+
   // ## 「连接中继」的条件是**这把钥匙能不能连**，不是"当前状态是什么"（2026-12-05）
   //
   // 原来的写法把它挂在 'action === 'disconnect'' 分支里 ——
@@ -511,7 +524,7 @@ function row(item) {
   // 而她正确指出的：连接是每把钥匙的能力，不是"当前是否在用"的附属。
   if (item.status === 'active') {
     if (item.serverOrigin) {
-      li.appendChild(connectButton(item))
+      actions.appendChild(connectButton(item))
       // ## 「已登记」与「注销登记」（2026-12-07 她定的 B+C）
       //
       // 登记是一次性动作 —— 做完没有持续状态，所以它**不是**"已连接"。
@@ -538,8 +551,8 @@ function row(item) {
             unreg.disabled = false
           }
         }
-        li.appendChild(tag)
-        li.appendChild(unreg)
+        actions.appendChild(tag)
+        actions.appendChild(unreg)
       }
     } else {
       // ## 没有记录中继的凭据连不上（2026-12-06）
@@ -554,9 +567,10 @@ function row(item) {
       warn.className = 'meta'
       warn.style.cssText = 'flex:0 0 100%;margin-top:.4rem;color:#fc6'
       warn.textContent = '这条没有记录中继，连不上 —— 请作废后重新绑定'
-      li.appendChild(warn)
+      actions.appendChild(warn)
     }
   }
+  li.appendChild(actions)
   return li
 }
 

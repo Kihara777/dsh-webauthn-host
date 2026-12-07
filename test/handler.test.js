@@ -455,7 +455,7 @@ test('**「连接中继」按"能不能连"显示，不按"当前是否连着"**
     const html = res.captured.body
     // **按 active 判断，且再按「有没有地址」分流**
     assert.match(html, /if \(item\.status === 'active'\)/, '没有按 active 判断')
-    assert.match(html, /li\.appendChild\(connectButton\(item\)\)/, '没有生成连接按钮')
+    assert.match(html, /actions\.appendChild\(connectButton\(item\)\)/, '没有生成连接按钮')
   })
 })
 
@@ -681,5 +681,21 @@ test('**「连接中继」旁边能勾自动登录，且勾的选择会传下去
     assert.match(block, /serverAutoLoginAvailable/, '没有按中继能力决定能不能勾')
     // 勾的选择要一路传到 complete
     assert.match(html, /remember: remainingRemember === true/, '勾的选择没传到 complete')
+  })
+})
+
+test('**信息占一整行，动作挪到它下面**', () => {
+  // 2026-12-07 她说的：按钮放在信息下方单独一行，功能相近的并列。
+  //
+  // 原来按钮和信息挤在同一个 flex 行里 —— 窄屏上互相压，
+  // 之前 UUID 被挤成竖条就是这个原因。
+  const deps = makeDeps()
+  const res = fakeRes()
+  return handle(fakeReq({ method: 'GET', url: '/api/webauthn/panel' }), res, deps).then(() => {
+    const html = res.captured.body
+    assert.match(html, /grow\.style\.flexBasis = '100%'/, '信息没有占满一行')
+    assert.match(html, /var actions = document\.createElement\('div'\)/, '没有动作容器')
+    assert.match(html, /actions\.style\.cssText = 'flex-basis:100%;display:flex/, '动作容器不是独立一行')
+    assert.match(html, /li\.appendChild\(actions\)/, '动作容器没挂上去')
   })
 })
